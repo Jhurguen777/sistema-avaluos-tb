@@ -20,5 +20,7 @@ declare module "next-auth/jwt" {
     id: string
     role: Role
     permisos: PermisosUsuario
+    /** Marca sesiones de usuarios desactivados/eliminados: la sesión deja de ser válida */
+    desactivado?: boolean
   }
 }

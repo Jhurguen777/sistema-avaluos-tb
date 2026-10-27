@@ -10,6 +10,7 @@ import { ROLES_CONFIG } from "@/config/roles"
 import { userService } from "../services/user-service"
 import { listUsersValidator } from "../validators/user-validator"
 import type { ListUsersInput } from "../validators/user-validator"
+import { mensajeError } from '@/shared/utils/errores'
 
 export async function listUsersAction(filters?: ListUsersInput) {
   try {
@@ -33,8 +34,8 @@ export async function listUsersAction(filters?: ListUsersInput) {
     const result = await userService.list(validated.data)
 
     return { success: true, data: result }
-  } catch (error: any) {
+  } catch (error) {
     console.error("Error listing users:", error)
-    return { success: false, error: error.message || "Error al listar usuarios" }
+    return { success: false, error: mensajeError(error, "Error al listar usuarios") }
   }
 }

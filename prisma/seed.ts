@@ -12,8 +12,19 @@ import bcrypt from "bcryptjs"
  * @param prisma Cliente Prisma reutilizable.
  */
 export async function seedAdmin(prisma: PrismaClient) {
-  const email = process.env.ADMIN_EMAIL ?? "admin@geopricer.com"
-  const password = process.env.ADMIN_PASSWORD ?? "admin123"
+  // Seguridad: NO hay credenciales por defecto. Si no se definen las env vars,
+  // el seed falla en lugar de crear un admin con contraseña predecible.
+  const email = process.env.ADMIN_EMAIL
+  const password = process.env.ADMIN_PASSWORD
+  if (!email || !password) {
+    throw new Error(
+      "Faltan ADMIN_EMAIL / ADMIN_PASSWORD en las variables de entorno. " +
+        "Defínelas en .env con credenciales FUERTES antes de sembrar el admin.",
+    )
+  }
+  if (password.length < 8) {
+    throw new Error("ADMIN_PASSWORD debe tener al menos 8 caracteres.")
+  }
   const name = process.env.ADMIN_NAME ?? "Administrador"
 
   const hashedPassword = await bcrypt.hash(password, 10)

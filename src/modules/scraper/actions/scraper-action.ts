@@ -12,6 +12,7 @@ import { scraperRunner } from "../services/scraper-runner"
 import { iniciarScrapingSchema } from "../validators/scraper-validator"
 import { urlCatalogoPorId } from "../config/urls-catalogo"
 import type { ScraperJobInfo, ScraperPeticionItem } from "../types/scraper.types"
+import { mensajeError } from '@/shared/utils/errores'
 
 /**
  * Inicia un job de scraping. Acepta dos formatos de entrada:
@@ -60,7 +61,7 @@ export async function iniciarScrapingAction(input: unknown): Promise<{
     return { success: true, data: job }
   } catch (error) {
     console.error("Error iniciando scraping:", error)
-    return { success: false, error: error instanceof Error ? error.message : "No se pudo iniciar el scraping" }
+    return { success: false, error: mensajeError(error, "No se pudo iniciar el scraping") }
   }
 }
 

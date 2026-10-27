@@ -174,6 +174,11 @@ export const avaluoRepository = {
     return { avaluos: avaluos.map(toDTO), total }
   },
 
+  /** Obtener el resultado de cálculo de un avalúo (o null si no existe) */
+  async findResultadoByAvaluoId(avaluoId: string) {
+    return prisma.resultadoAvaluo.findUnique({ where: { avaluoId } })
+  },
+
   /** Actualizar estado del avalúo */
   async updateEstado(id: string, estado: any, approvedBy?: string | null, observaciones?: string | null) {
     return prisma.avaluo.update({

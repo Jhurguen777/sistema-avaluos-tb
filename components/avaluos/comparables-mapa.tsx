@@ -6,8 +6,8 @@ import { Card } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
 import { Search, Loader2, MapPin, Check, X } from "lucide-react"
-import { buscarComparablesCercanosAction } from "@/modules/avaluos/actions"
-import type { ComparableCercanoDTO } from "@/modules/avaluos/types/avaluo.types"
+import { buscarComparablesCercanosAction } from "@/modules/comparables/actions"
+import type { ComparableCercanoDTO } from "@/modules/comparables/types/comparable.types"
 import { toast } from "@/components/ui/use-toast"
 
 const LeafletMap = dynamic(() => import("@/components/leaflet-map-client").then(mod => ({ default: mod.LeafletMapClient })), {

@@ -12,6 +12,7 @@ import { userRepository } from "../repositories/user-repository"
 import { updateUserValidator } from "../validators/user-validator"
 import type { UpdateUserInput } from "../validators/user-validator"
 import { auditService } from "@/shared/security/audit-service"
+import { mensajeError } from '@/shared/utils/errores'
 
 export async function updateUserAction(id: string, data: UpdateUserInput) {
   try {
@@ -62,8 +63,8 @@ export async function updateUserAction(id: string, data: UpdateUserInput) {
     }
 
     return { success: true, data: user }
-  } catch (error: any) {
+  } catch (error) {
     console.error("Error updating user:", error)
-    return { success: false, error: error.message || "Error al actualizar usuario" }
+    return { success: false, error: mensajeError(error, "Error al actualizar usuario") }
   }
 }

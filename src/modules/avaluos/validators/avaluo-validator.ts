@@ -4,6 +4,7 @@
  */
 
 import { z } from 'zod'
+import { HOMOLOGACION_CONFIG } from '@/config/homologacion'
 
 const CATEGORIAS_INMUEBLE = [
   'CASA', 'DEPARTAMENTO', 'PENTHOUSE', 'TERRENO', 'LOCAL_COMERCIAL',
@@ -18,12 +19,22 @@ const TIPOS_VIA = ['AVENIDA', 'CALLE', 'PASAJE', 'CARRETERA', 'CAMINO', 'SIN_VIA
 const TIPOS_AVALUO = ['COMERCIAL', 'ALQUILER', 'VENTA_RAPIDA', 'CAPITAL_COMERCIAL'] as const
 const METODOS_CALCULO = ['SIMPLE', 'HOMOLOGEO', 'MANUAL'] as const
 
+/** Año de construcción razonable: 1800..(año actual + 1) */
+const ANO_MIN = 1800
+const ANO_MAX = new Date().getFullYear() + 1
+
 /** Número positivo (requerido) */
 const numReq = z.union([z.number(), z.string()]).transform((v) => {
   const n = typeof v === 'number' ? v : parseFloat(v)
   if (Number.isNaN(n)) throw new Error('Número inválido')
   return n
 }).refine((n) => n > 0, 'El valor debe ser mayor a 0')
+
+/** Año de construcción (requerido, rango sensato) */
+const anoReq = numReq.refine(
+  (n) => Number.isInteger(n) && n >= ANO_MIN && n <= ANO_MAX,
+  `El año de construcción debe ser un entero entre ${ANO_MIN} y ${ANO_MAX}`,
+)
 
 /** Número opcional → null si vacío */
 const numOpt = z
@@ -47,23 +58,84 @@ const numOptNonNeg = z
   })
   .nullish()
 
+/** Coordenada geográfica opcional con rango válido (rechaza valores absurdos) */
+const coordOpt = (min: number, max: number, etiqueta: string) =>
+  z
+    .union([z.number(), z.string()])
+    .nullish()
+    .transform((v) => {
+      if (v === undefined || v === null || v === '') return null
+      const n = typeof v === 'number' ? v : parseFloat(v)
+      return Number.isNaN(n) ? null : n
+    })
+    .refine(
+      (n) => n === null || (n >= min && n <= max),
+      `${etiqueta} fuera de rango (permitido: ${min} a ${max})`,
+    )
+    .nullish()
+
+const latOpt = coordOpt(-90, 90, 'La latitud')
+const lngOpt = coordOpt(-180, 180, 'La longitud')
+
 const txtOpt = z
   .string()
+  .max(500, 'Máximo 500 caracteres')
   .nullish()
   .transform((v) => (v && v.trim() !== '' ? v.trim() : null))
   .nullish()
 
-/** Factor de homologación: entre 0.5 y 1.5 (default 1.0) */
-const factorOpt = z
-  .union([z.number(), z.string()])
-  .nullish()
-  .transform((v) => {
-    if (v === undefined || v === null || v === '') return null
-    const n = typeof v === 'number' ? v : parseFloat(v)
-    if (Number.isNaN(n)) return null
-    return Math.min(1.5, Math.max(0.5, n))
+/**
+ * Factor de homologación de un COMPARABLE: se acota (clamp) al rango
+ * [min,max] definido por factor en la configuración (fuente: homologacion.ts).
+ */
+const factorComparable = (clave: keyof typeof HOMOLOGACION_CONFIG.factores) => {
+  const { min, max } = HOMOLOGACION_CONFIG.factores[clave]
+  return z
+    .union([z.number(), z.string()])
+    .nullish()
+    .transform((v) => {
+      if (v === undefined || v === null || v === '') return null
+      const n = typeof v === 'number' ? v : parseFloat(v)
+      if (Number.isNaN(n)) return null
+      return Math.min(max, Math.max(min, n))
+    })
+    .nullish()
+}
+
+/**
+ * Factor de homologación del SUJETO: multiplica el valor del terreno, por lo
+ * que se RECHAZA (no se acota) si está fuera del rango definido por factor.
+ * Con `defaultAUno`, los campos omitidos quedan en 1.0 (neutral).
+ */
+const factorSujeto = (
+  clave: keyof typeof HOMOLOGACION_CONFIG.factores,
+  defaultAUno: boolean,
+) => {
+  const { min, max } = HOMOLOGACION_CONFIG.factores[clave]
+  return z
+    .union([z.number(), z.string()])
+    .nullish()
+    .transform((v) => {
+      if (v === undefined || v === null || v === '') return null
+      const n = typeof v === 'number' ? v : parseFloat(v)
+      return Number.isNaN(n) ? null : n
+    })
+    .refine(
+      (n) => n === null || (n >= min && n <= max),
+      `El factor debe estar entre ${min} y ${max}`,
+    )
+    .transform((n) => (n === null ? (defaultAUno ? 1.0 : undefined) : n))
+}
+
+const factoresSujetoSchema = (defaultAUno: boolean) =>
+  z.object({
+    factorUbicacion: factorSujeto('UBICACION', defaultAUno),
+    factorVia: factorSujeto('VIA', defaultAUno),
+    factorFrente: factorSujeto('FRENTE', defaultAUno),
+    factorEsquina: factorSujeto('ESQUINA', defaultAUno),
+    factorMorfologico: factorSujeto('MORFOLOGICO', defaultAUno),
+    factorServicios: factorSujeto('SERVICIOS', defaultAUno),
   })
-  .nullish()
 
 export const crearAvaluoValidator = z.object({
   // Paso 1 - Categoría
@@ -76,8 +148,8 @@ export const crearAvaluoValidator = z.object({
   // Paso 3 - Ubicación
   direccion: txtOpt,
   zona: txtOpt,
-  lat: numOpt,
-  lng: numOpt,
+  lat: latOpt,
+  lng: lngOpt,
 
   // Paso 4 - Terreno
   terreno: z.object({
@@ -119,7 +191,7 @@ export const crearAvaluoValidator = z.object({
       z.object({
         categoria: z.enum(CATEGORIAS_CONSTR),
         estado: z.enum(ESTADOS_CONSERV),
-        anoConstruccion: numReq,
+        anoConstruccion: anoReq,
         superficieM2: numReq,
         valorUnitarioOverride: numOpt,
         tipo: z.string().optional().default('Principal'),
@@ -130,17 +202,8 @@ export const crearAvaluoValidator = z.object({
 
     .default([]),
 
-  // Paso 8 - Factores del sujeto
-  factores: z
-    .object({
-      factorUbicacion: z.number().optional().default(1.0),
-      factorVia: z.number().optional().default(1.0),
-      factorFrente: z.number().optional().default(1.0),
-      factorEsquina: z.number().optional().default(1.0),
-      factorMorfologico: z.number().optional().default(1.0),
-      factorServicios: z.number().optional().default(1.0),
-    })
-    .optional(),
+  // Paso 8 - Factores del sujeto (rango por factor; default 1.0 si se omiten)
+  factores: factoresSujetoSchema(true).optional(),
 
   // Paso 9 - Comparables
   comparables: z
@@ -152,15 +215,15 @@ export const crearAvaluoValidator = z.object({
         superficie: numReq,
         anoConstruccion: numOpt,
         tipo: z.enum(['VENTA', 'ALQUILER']).optional().default('VENTA'),
-        lat: numOpt,
-        lng: numOpt,
+        lat: latOpt,
+        lng: lngOpt,
         distancia: numOpt,
-        factorUbicacion: factorOpt,
-        factorVia: factorOpt,
-        factorFrente: factorOpt,
-        factorEsquina: factorOpt,
-        factorMorfologico: factorOpt,
-        factorServicios: factorOpt,
+        factorUbicacion: factorComparable('UBICACION'),
+        factorVia: factorComparable('VIA'),
+        factorFrente: factorComparable('FRENTE'),
+        factorEsquina: factorComparable('ESQUINA'),
+        factorMorfologico: factorComparable('MORFOLOGICO'),
+        factorServicios: factorComparable('SERVICIOS'),
       }),
     )
     .optional(),
@@ -194,6 +257,9 @@ export const actualizarAvaluoValidator = z.object({
   propietario: txtOpt,
   observaciones: txtOpt,
 
+  /** Permite fijar/cambiar el método del terreno; si se omite se conserva el actual */
+  metodoCalculoTerreno: z.enum(METODOS_CALCULO).optional(),
+
   terreno: z
     .object({
       superficieM2: numReq,
@@ -214,7 +280,7 @@ export const actualizarAvaluoValidator = z.object({
       z.object({
         categoria: z.enum(CATEGORIAS_CONSTR),
         estado: z.enum(ESTADOS_CONSERV),
-        anoConstruccion: numReq,
+        anoConstruccion: anoReq,
         superficieM2: numReq,
         valorUnitarioOverride: numOpt,
         tipo: z.string().optional().default('Principal'),
@@ -223,47 +289,16 @@ export const actualizarAvaluoValidator = z.object({
     )
     .optional(),
 
-  factores: z
-    .object({
-      factorUbicacion: z.number().optional(),
-      factorVia: z.number().optional(),
-      factorFrente: z.number().optional(),
-      factorEsquina: z.number().optional(),
-      factorMorfologico: z.number().optional(),
-      factorServicios: z.number().optional(),
-    })
-    .optional(),
-})
-
-/** Validator para crear/actualizar un comparable de mercado */
-export const comparableValidator = z.object({
-  direccion: z.string().min(1, 'La dirección del comparable es obligatoria'),
-  precioOferta: numReq,
-  precioM2: numReq,
-  superficie: numReq,
-  anoConstruccion: numOpt,
-  tipo: z.enum(['VENTA', 'ALQUILER']).optional().default('VENTA'),
-  lat: numOpt,
-  lng: numOpt,
-  distancia: numOpt,
-  factorUbicacion: factorOpt,
-  factorVia: factorOpt,
-  factorFrente: factorOpt,
-  factorEsquina: factorOpt,
-  factorMorfologico: factorOpt,
-  factorServicios: factorOpt,
-})
-
-/** Validator para la búsqueda de comparables cercanos */
-export const buscarComparablesValidator = z.object({
-  lat: z.number(),
-  lng: z.number(),
-  radioMetros: z.number().int().positive().max(10000).default(1000),
+  factores: factoresSujetoSchema(false).optional(),
 })
 
 export type CrearAvaluoInput = z.infer<typeof crearAvaluoValidator>
 export type ListAvaluosInput = z.infer<typeof listAvaluosValidator>
 export type CambiarEstadoInput = z.infer<typeof cambiarEstadoValidator>
 export type ActualizarAvaluoInput = z.infer<typeof actualizarAvaluoValidator>
-export type ComparableInput = z.infer<typeof comparableValidator>
-export type BuscarComparablesInput = z.infer<typeof buscarComparablesValidator>
+
+/**
+ * Los validators de comparables (`comparableValidator`, `buscarComparablesValidator`)
+ * y sus tipos viven ahora en `@/modules/comparables/validators/comparable-validator`,
+ * módulo dueño de la lógica de comparables de mercado.
+ */

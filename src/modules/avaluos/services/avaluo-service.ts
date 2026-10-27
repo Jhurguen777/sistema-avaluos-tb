@@ -21,7 +21,6 @@ import type {
   ListAvaluosInput,
   CambiarEstadoInput,
   ActualizarAvaluoInput,
-  ComparableInput,
 } from '../validators/avaluo-validator'
 
 /**
@@ -58,8 +57,11 @@ function toEntradaComparable(c: any): EntradaComparable {
 /**
  * Recalcula el valor del terreno (dual) + resultado del avalúo
  * y persiste dentro de la transacción indicada.
+ *
+ * Exportado para que el módulo comparables lo invoque tras cada mutación
+ * de comparables (misma transacción, misma fuente de verdad del cálculo).
  */
-async function recalcularAvaluo(
+export async function recalcularAvaluo(
   tx: Prisma.TransactionClient,
   avaluoId: string,
   config: ConfigAvaluo,
@@ -168,6 +170,50 @@ async function recalcularAvaluo(
   })
 }
 
+/**
+ * Genera el siguiente código secuencial del año (`PREFIJO-YYYY-NNN`) a partir
+ * del sufijo MÁXIMO existente en ese año (no de count()): así eliminar registros
+ * NO provoca colisiones de unicidad. `offset` suma al sufijo en cada reintento
+ * por colisión concurrente.
+ */
+async function siguienteCodigo(
+  tx: Prisma.TransactionClient,
+  prefijo: 'AVAL' | 'INM',
+  offset: number = 0,
+): Promise<string> {
+  const patron = `${prefijo}-${new Date().getFullYear()}-`
+
+  // Se analizan los últimos códigos del año y se toma el sufijo numérico mayor
+  // (el orden lexicográfico no es fiable cuando el padding cambia, ej. 999 vs 1000)
+  const sufijos: number[] = []
+  if (prefijo === 'AVAL') {
+    const ultimos = await tx.avaluo.findMany({
+      where: { codigo: { startsWith: patron } },
+      orderBy: { codigo: 'desc' },
+      take: 50,
+      select: { codigo: true },
+    })
+    for (const r of ultimos) {
+      const n = parseInt(r.codigo.slice(patron.length), 10)
+      if (!Number.isNaN(n)) sufijos.push(n)
+    }
+  } else {
+    const ultimos = await tx.product.findMany({
+      where: { codigoInmueble: { startsWith: patron } },
+      orderBy: { codigoInmueble: 'desc' },
+      take: 50,
+      select: { codigoInmueble: true },
+    })
+    for (const r of ultimos) {
+      const n = parseInt(r.codigoInmueble.slice(patron.length), 10)
+      if (!Number.isNaN(n)) sufijos.push(n)
+    }
+  }
+
+  const max = sufijos.length > 0 ? Math.max(...sufijos) : 0
+  return `${patron}${String(max + 1 + offset).padStart(3, '0')}`
+}
+
 export const avaluoService = {
   /**
    * Crear un avalúo completo en una sola transacción.
@@ -177,12 +223,9 @@ export const avaluoService = {
   async createCompleto(input: CrearAvaluoInput, createdBy: string): Promise<string> {
     const config = await loadConfigAvaluo()
 
-    const ejecutar = (): Promise<string> => avaluoRepository.transaction(async (tx) => {
-      const year = new Date().getFullYear()
-      const nAvaluos = await tx.avaluo.count()
-      const nProducts = await tx.product.count()
-      const codigoAvaluo = `AVAL-${year}-${String(nAvaluos + 1).padStart(3, '0')}`
-      const codigoInmueble = `INM-${year}-${String(nProducts + 1).padStart(3, '0')}`
+    const ejecutar = (intento: number): Promise<string> => avaluoRepository.transaction(async (tx) => {
+      const codigoAvaluo = await siguienteCodigo(tx, 'AVAL', intento - 1)
+      const codigoInmueble = await siguienteCodigo(tx, 'INM', intento - 1)
 
       // Resolver categoría del inmueble
       let cat = await tx.productCategory.findFirst({ where: { name: input.categoria } })
@@ -299,6 +342,12 @@ export const avaluoService = {
       // Ahora son opcionales: si no hay, el avalúo es de terreno puro
       const construccionesInput = input.construcciones ?? []
       for (const c of construccionesInput) {
+        // Una demolición vale 0: no acepta override distinto de cero (se ignoraría en silencio)
+        if (c.estado === 'DEMOLICION' && c.valorUnitarioOverride != null && c.valorUnitarioOverride !== 0) {
+          throw new Error(
+            `La construcción en DEMOLICION no admite valor unitario (${c.valorUnitarioOverride}). Déjelo vacío o en 0.`,
+          )
+        }
         if (
           c.valorUnitarioOverride !== undefined &&
           c.valorUnitarioOverride !== null &&
@@ -413,11 +462,12 @@ export const avaluoService = {
       return avaluo.id
     })
 
-    // Reintentar ante colisión de código (count()+1 puede chocar en creación concurrente)
+    // Reintentar ante colisión de código (creación concurrente): cada intento
+    // regenera los códigos con un offset creciente, nunca repite el mismo
     const MAX_INTENTOS = 3
     for (let intento = 1; intento <= MAX_INTENTOS; intento++) {
       try {
-        return await ejecutar()
+        return await ejecutar(intento)
       } catch (error: any) {
         if (error?.code === 'P2002' && intento < MAX_INTENTOS) {
           continue
@@ -477,6 +527,17 @@ export const avaluoService = {
       )
     }
 
+    // No se aprueba un avalúo sin resultado válido: evitar firmar documentos con valor 0
+    if (input.estado === 'APROBADO') {
+      const resultado = await avaluoRepository.findResultadoByAvaluoId(id)
+      const valorComercial = toNum(resultado?.valorComercial) ?? 0
+      if (!resultado || valorComercial <= 0) {
+        throw new Error(
+          'No se puede aprobar: el avalúo no tiene un resultado con valor comercial válido. Revise terreno y construcciones.',
+        )
+      }
+    }
+
     const actualizado = await avaluoRepository.updateEstado(
       id,
       input.estado,
@@ -534,6 +595,12 @@ export const avaluoService = {
       if (input.construcciones !== undefined) {
         await tx.construccion.deleteMany({ where: { avaluoId: id } })
         for (const c of input.construcciones) {
+          // Una demolición vale 0: no acepta override distinto de cero (se ignoraría en silencio)
+          if (c.estado === 'DEMOLICION' && c.valorUnitarioOverride != null && c.valorUnitarioOverride !== 0) {
+            throw new Error(
+              `La construcción en DEMOLICION no admite valor unitario (${c.valorUnitarioOverride}). Déjelo vacío o en 0.`,
+            )
+          }
           if (c.valorUnitarioOverride != null && c.estado !== 'DEMOLICION') {
             if (!validarRango(c.categoria, c.estado, c.valorUnitarioOverride, config.valoresReposicion)) {
               throw new Error(
@@ -595,160 +662,21 @@ export const avaluoService = {
         })
       }
 
-      // Recalcular terreno + resultado (manual base = valorUnitario recién guardado)
+      // Recalcular terreno + resultado (manual base = valorUnitario recién guardado).
+      // Se conserva el método de cálculo actual (ej. MANUAL con valor manual) para
+      // que una edición parcial NO re-autoseleccione el método ni cambie valores.
       const manualBase =
         input.terreno?.valorUnitario !== undefined ? input.terreno.valorUnitario : undefined
-      await recalcularAvaluo(tx, id, config, manualBase)
+      const resultadoActual = await tx.resultadoAvaluo.findUnique({
+        where: { avaluoId: id },
+        select: { metodoCalculoTerreno: true },
+      })
+      const metodoOverride =
+        input.metodoCalculoTerreno ??
+        (resultadoActual?.metodoCalculoTerreno as MetodoCalculoTerreno | undefined)
+      await recalcularAvaluo(tx, id, config, manualBase, metodoOverride)
 
       return id
-    })
-  },
-
-  /** Agregar un comparable de mercado y recalcular el avalúo */
-  async agregarComparable(avaluoId: string, input: ComparableInput) {
-    const config = await loadConfigAvaluo()
-    return avaluoRepository.transaction(async (tx) => {
-      // Un avalúo aprobado es inmutable (el PDF aprobado debe corresponder a la BD)
-      const avaluo = await tx.avaluo.findUnique({
-        where: { id: avaluoId },
-        select: { estado: true },
-      })
-      if (!avaluo) throw new Error('Avalúo no encontrado')
-      if (avaluo.estado === 'APROBADO') {
-        throw new Error('No se puede modificar un avalúo aprobado')
-      }
-
-      const data = {
-        avaluoId,
-        direccion: input.direccion,
-        precioOferta: input.precioOferta,
-        precioM2: input.precioM2,
-        superficie: input.superficie,
-        anoConstruccion: input.anoConstruccion ?? null,
-        lat: input.lat ?? null,
-        lng: input.lng ?? null,
-        distancia: input.distancia ?? null,
-        factorUbicacion: input.factorUbicacion ?? null,
-        factorVia: input.factorVia ?? null,
-        factorFrente: input.factorFrente ?? null,
-        factorEsquina: input.factorEsquina ?? null,
-        factorMorfologico: input.factorMorfologico ?? null,
-        factorServicios: input.factorServicios ?? null,
-      }
-      if (input.tipo === 'ALQUILER') {
-        await tx.comparableAlquiler.create({ data })
-      } else {
-        await tx.comparableVenta.create({ data })
-      }
-      await recalcularAvaluo(tx, avaluoId, config)
-    })
-  },
-
-  /** Actualizar un comparable existente y recalcular el avalúo */
-  async actualizarComparable(
-    avaluoId: string,
-    comparableId: string,
-    input: ComparableInput,
-  ) {
-    const config = await loadConfigAvaluo()
-    return avaluoRepository.transaction(async (tx) => {
-      const data = {
-        direccion: input.direccion,
-        precioOferta: input.precioOferta,
-        precioM2: input.precioM2,
-        superficie: input.superficie,
-        anoConstruccion: input.anoConstruccion ?? null,
-        lat: input.lat ?? null,
-        lng: input.lng ?? null,
-        distancia: input.distancia ?? null,
-        factorUbicacion: input.factorUbicacion ?? null,
-        factorVia: input.factorVia ?? null,
-        factorFrente: input.factorFrente ?? null,
-        factorEsquina: input.factorEsquina ?? null,
-        factorMorfologico: input.factorMorfologico ?? null,
-        factorServicios: input.factorServicios ?? null,
-      }
-
-      // Verificar en qué tabla existe actualmente el comparable,
-      // EXIGIENDO que pertenezca a este avalúo (evita IDOR cross-avalúo)
-      const enVenta = await tx.comparableVenta
-        .findFirst({ where: { id: comparableId, avaluoId } })
-        .catch(() => null)
-      const enAlquiler = await tx.comparableAlquiler
-        .findFirst({ where: { id: comparableId, avaluoId } })
-        .catch(() => null)
-
-      const tipoActual = enVenta ? 'VENTA' : enAlquiler ? 'ALQUILER' : null
-      if (!tipoActual) throw new Error('Comparable no encontrado en este avalúo')
-
-      // Un avalúo aprobado es inmutable
-      const avaluo = await tx.avaluo.findUnique({
-        where: { id: avaluoId },
-        select: { estado: true },
-      })
-      if (avaluo?.estado === 'APROBADO') {
-        throw new Error('No se puede modificar un avalúo aprobado')
-      }
-
-      // Si el tipo cambia, borrar de la tabla vieja y crear en la nueva
-      if (input.tipo !== tipoActual) {
-        if (tipoActual === 'VENTA') {
-          await tx.comparableVenta.delete({ where: { id: comparableId } })
-        } else {
-          await tx.comparableAlquiler.delete({ where: { id: comparableId } })
-        }
-        const nuevoData = { ...data, avaluoId }
-        if (input.tipo === 'ALQUILER') {
-          await tx.comparableAlquiler.create({ data: nuevoData })
-        } else {
-          await tx.comparableVenta.create({ data: nuevoData })
-        }
-      } else {
-        // Mismo tipo: actualizar in-place
-        if (input.tipo === 'ALQUILER') {
-          await tx.comparableAlquiler.update({ where: { id: comparableId }, data })
-        } else {
-          await tx.comparableVenta.update({ where: { id: comparableId }, data })
-        }
-      }
-
-      await recalcularAvaluo(tx, avaluoId, config)
-    })
-  },
-
-  /** Eliminar un comparable y recalcular el avalúo */
-  async eliminarComparable(avaluoId: string, comparableId: string, tipo: 'VENTA' | 'ALQUILER') {
-    const config = await loadConfigAvaluo()
-    return avaluoRepository.transaction(async (tx) => {
-      // Un avalúo aprobado es inmutable
-      const avaluo = await tx.avaluo.findUnique({
-        where: { id: avaluoId },
-        select: { estado: true },
-      })
-      if (!avaluo) throw new Error('Avalúo no encontrado')
-      if (avaluo.estado === 'APROBADO') {
-        throw new Error('No se puede modificar un avalúo aprobado')
-      }
-
-      // Verificar pertenencia del comparable a ESTE avalúo antes de borrar
-      const existe =
-        tipo === 'ALQUILER'
-          ? await tx.comparableAlquiler.findFirst({
-              where: { id: comparableId, avaluoId },
-              select: { id: true },
-            })
-          : await tx.comparableVenta.findFirst({
-              where: { id: comparableId, avaluoId },
-              select: { id: true },
-            })
-      if (!existe) throw new Error('Comparable no encontrado en este avalúo')
-
-      if (tipo === 'ALQUILER') {
-        await tx.comparableAlquiler.delete({ where: { id: comparableId } })
-      } else {
-        await tx.comparableVenta.delete({ where: { id: comparableId } })
-      }
-      await recalcularAvaluo(tx, avaluoId, config)
     })
   },
 

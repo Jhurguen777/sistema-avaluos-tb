@@ -15,6 +15,7 @@ import {
   listInmueblesValidator,
 } from '../validators/inmueble-validator'
 import type { ListInmueblesInput, CreateInmuebleInput, UpdateInmuebleInput } from '../validators/inmueble-validator'
+import { mensajeError } from '@/shared/utils/errores'
 
 /** Listar inmuebles (accesible a cualquier usuario autenticado) */
 export async function listInmueblesAction(filters?: ListInmueblesInput) {
@@ -31,9 +32,9 @@ export async function listInmueblesAction(filters?: ListInmueblesInput) {
 
     const result = await inmuebleService.list(validated.data)
     return { success: true as const, data: result }
-  } catch (error: any) {
+  } catch (error) {
     console.error('Error listando inmuebles:', error)
-    return { success: false as const, error: error.message || 'Error al listar inmuebles' }
+    return { success: false as const, error: mensajeError(error, 'Error al listar inmuebles') }
   }
 }
 
@@ -54,9 +55,9 @@ export async function listInmueblesPublicAction(page = 1, limit = 250) {
       data: result.inmuebles,
       total: result.pagination.total,
     }
-  } catch (error: any) {
+  } catch (error) {
     console.error('Error listando inmuebles públicos:', error)
-    return { success: false as const, error: error.message || 'Error al listar inmuebles públicos' }
+    return { success: false as const, error: mensajeError(error, 'Error al listar inmuebles públicos') }
   }
 }
 
@@ -70,9 +71,9 @@ export async function getInmuebleAction(id: string) {
 
     const inmueble = await inmuebleService.getById(id)
     return { success: true as const, data: inmueble }
-  } catch (error: any) {
+  } catch (error) {
     console.error('Error obteniendo inmueble:', error)
-    return { success: false as const, error: error.message || 'Error al obtener el inmueble' }
+    return { success: false as const, error: mensajeError(error, 'Error al obtener el inmueble') }
   }
 }
 
@@ -102,9 +103,9 @@ export async function createInmuebleAction(input: CreateInmuebleInput) {
       newValue: inmueble as unknown as Record<string, unknown>,
     })
     return { success: true as const, data: inmueble }
-  } catch (error: any) {
+  } catch (error) {
     console.error('Error creando inmueble:', error)
-    return { success: false as const, error: error.message || 'Error al crear el inmueble' }
+    return { success: false as const, error: mensajeError(error, 'Error al crear el inmueble') }
   }
 }
 
@@ -134,9 +135,9 @@ export async function updateInmuebleAction(id: string, input: UpdateInmuebleInpu
       newValue: inmueble as unknown as Record<string, unknown>,
     })
     return { success: true as const, data: inmueble }
-  } catch (error: any) {
+  } catch (error) {
     console.error('Error actualizando inmueble:', error)
-    return { success: false as const, error: error.message || 'Error al actualizar el inmueble' }
+    return { success: false as const, error: mensajeError(error, 'Error al actualizar el inmueble') }
   }
 }
 
@@ -161,8 +162,8 @@ export async function deleteInmuebleAction(id: string) {
       recordId: id,
     })
     return { success: true as const, data: { id } }
-  } catch (error: any) {
+  } catch (error) {
     console.error('Error eliminando inmueble:', error)
-    return { success: false as const, error: error.message || 'Error al eliminar el inmueble' }
+    return { success: false as const, error: mensajeError(error, 'Error al eliminar el inmueble') }
   }
 }

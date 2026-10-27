@@ -74,20 +74,35 @@ export async function loadConfigAvaluo(): Promise<ConfigAvaluo> {
     let valoresMap: ValoresReposicionMap = defaults.valoresReposicion
 
     if (filasVR.length > 0) {
-      // Fusionar: empezar desde defaults y sobrescribir solo las celdas presentes en DB
+      // Fusionar: empezar desde defaults y sobrescribir solo las celdas presentes en DB.
+      // Las filas inválidas (min<=0, max<min, costo negativo) se DESCARTAN con log
+      // para que una mala carga de datos no valúe construcciones en 0 USD en silencio.
       const mapa = JSON.parse(JSON.stringify(defaults.valoresReposicion)) as Record<
         string,
         Record<string, { min: number; max: number } | { costo: number }>
       >
       for (const f of filasVR) {
-        if (!mapa[f.categoria]) mapa[f.categoria] = {}
         if (f.estado === "DEMOLICION") {
-          mapa[f.categoria][f.estado] = { costo: toNum(f.costo) ?? 0 }
-        } else {
-          mapa[f.categoria][f.estado] = {
-            min: toNum(f.min) ?? 0,
-            max: toNum(f.max) ?? 0,
+          const costo = toNum(f.costo)
+          if (costo == null || costo < 0) {
+            console.warn(
+              `config-loader: fila inválida descartada (${f.categoria}/DEMOLICION, costo=${f.costo}); se usa el default`,
+            )
+            continue
           }
+          if (!mapa[f.categoria]) mapa[f.categoria] = {}
+          mapa[f.categoria][f.estado] = { costo }
+        } else {
+          const min = toNum(f.min)
+          const max = toNum(f.max)
+          if (min == null || max == null || min <= 0 || max < min) {
+            console.warn(
+              `config-loader: fila inválida descartada (${f.categoria}/${f.estado}, min=${f.min}, max=${f.max}); se usa el default`,
+            )
+            continue
+          }
+          if (!mapa[f.categoria]) mapa[f.categoria] = {}
+          mapa[f.categoria][f.estado] = { min, max }
         }
       }
       valoresMap = mapa as unknown as ValoresReposicionMap

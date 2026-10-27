@@ -11,6 +11,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { auth } from '@/shared/auth/nextauth'
 import { prisma } from '@/shared/database/prisma'
+import { ROLES_CONFIG } from '@/config/roles'
 
 export async function GET(
   req: NextRequest,
@@ -33,6 +34,17 @@ export async function GET(
 
   const doc = await prisma.documento.findUnique({ where: { id } }).catch(() => null)
   if (doc) {
+    // Autorización: los documentos del expediente (legales/fiscales) solo los
+    // descarga su creador o un rol con permiso de modificación de avalúos
+    const avaluo = await prisma.avaluo.findUnique({
+      where: { id: doc.avaluoId },
+      select: { createdBy: true },
+    }).catch(() => null)
+    const esDueño = avaluo?.createdBy === session.user.id
+    const puedeVer = esDueño || ROLES_CONFIG.tienePermiso(session.user.role ?? '', 'avaluos.update')
+    if (!puedeVer) {
+      return NextResponse.json({ error: 'No autorizado para descargar este documento' }, { status: 403 })
+    }
     registro = {
       data: doc.data,
       fileName: doc.originalName,

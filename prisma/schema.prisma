@@ -66,6 +66,8 @@ model LoginAttempt {
   userAgent String?
   createdAt DateTime @default(now())
 
+  @@index([email, createdAt])
+  @@index([ipAddress])
   @@map("login_attempts")
 }
 
@@ -83,6 +85,9 @@ model AuditLog {
 
   user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
 
+  @@index([userId])
+  @@index([createdAt])
+  @@index([action])
   @@map("audit_logs")
 }
 
@@ -147,6 +152,8 @@ model Product {
   images      ProductImage[]
   avaluos     Avaluo[]
 
+  @@index([categoryId])
+  @@index([lat, lng])
   @@map("products")
 }
 
@@ -190,6 +197,7 @@ model ProductImage {
 
   product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
 
+  @@index([productId])
   @@map("product_images")
 }
 
@@ -244,6 +252,9 @@ model Avaluo {
   creator           User?         @relation("CreatedBy", fields: [createdBy], references: [id])
   approver          User?         @relation("ApprovedBy", fields: [approvedBy], references: [id])
 
+  @@index([productId])
+  @@index([createdBy])
+  @@index([estado])
   @@map("avaluos")
 }
 
@@ -323,6 +334,7 @@ model Construccion {
 
   avaluo                  Avaluo              @relation(fields: [avaluoId], references: [id], onDelete: Cascade)
 
+  @@index([avaluoId])
   @@map("construcciones")
 }
 
@@ -412,6 +424,7 @@ model Equipamiento {
 
   entorno         AvaluoEntorno    @relation(fields: [entornoId], references: [id], onDelete: Cascade)
 
+  @@index([entornoId])
   @@map("equipamientos")
 }
 
@@ -426,6 +439,7 @@ model AvaluoMapa {
 
   avaluo          Avaluo      @relation(fields: [avaluoId], references: [id], onDelete: Cascade)
 
+  @@index([avaluoId])
   @@map("avaluo_mapas")
 }
 
@@ -458,6 +472,7 @@ model ComparableVenta {
 
   avaluo            Avaluo      @relation(fields: [avaluoId], references: [id], onDelete: Cascade)
 
+  @@index([avaluoId])
   @@map("comparables_venta")
 }
 
@@ -486,6 +501,7 @@ model ComparableAlquiler {
 
   avaluo            Avaluo      @relation(fields: [avaluoId], references: [id], onDelete: Cascade)
 
+  @@index([avaluoId])
   @@map("comparables_alquiler")
 }
 
@@ -520,6 +536,7 @@ model Documento {
 
   avaluo          Avaluo          @relation(fields: [avaluoId], references: [id], onDelete: Cascade)
 
+  @@index([avaluoId])
   @@map("documentos")
 }
 

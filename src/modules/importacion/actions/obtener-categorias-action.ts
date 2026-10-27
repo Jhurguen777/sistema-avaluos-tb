@@ -10,7 +10,9 @@
 "use server"
 
 import { auth } from "@/shared/auth/nextauth"
+import { ROLES_CONFIG } from "@/config/roles"
 import { prisma } from "@/shared/database/prisma"
+import { mensajeError } from '@/shared/utils/errores'
 import type { ProductCategoryEnum } from "@prisma/client"
 
 /**
@@ -27,7 +29,7 @@ export async function obtenerCategoriasAction(): Promise<{
     if (!session?.user) {
       return { success: false, error: "No autenticado" }
     }
-    if (session.user.role !== "ADMIN") {
+    if (!ROLES_CONFIG.tienePermiso(session.user.role ?? "", "configuracion.manage")) {
       return { success: false, error: "No autorizado. Solo administradores pueden importar JSON." }
     }
 
@@ -41,11 +43,11 @@ export async function obtenerCategoriasAction(): Promise<{
       success: true,
       data: filas.map(f => f.name),
     }
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("Error obteniendo categorías:", error)
     return {
       success: false,
-      error: error?.message || "No se pudieron cargar las categorías.",
+      error: mensajeError(error, "No se pudieron cargar las categorías."),
     }
   }
 }

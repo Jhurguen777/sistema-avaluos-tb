@@ -1,8 +1,8 @@
 "use client"
 
 import { useState } from "react"
-import { signIn } from "next-auth/react"
 import { useRouter } from "next/navigation"
+import { iniciarSesionAction } from "@/modules/auth/actions/login-action"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { PasswordInput } from "@/components/ui/password-input"
@@ -23,31 +23,20 @@ export default function LoginPage() {
     setIsLoading(true)
 
     try {
-      const result = await signIn("credentials", {
-        email,
-        password,
-        callbackUrl: "/home",
-        redirect: false, // Cambiamos a false para manejar errores manualmente
-      })
+      // El login corre en un Server Action para poder traducir los códigos de
+      // error (usuario inactivo, rate limit, credenciales) a mensajes claros
+      const result = await iniciarSesionAction(email, password)
 
-      if ((result as any)?.error) {
-        // Verificar si el error es por usuario inactivo
-        if ((result as any)?.error === "USER_INACTIVE") {
-          setError("Sus credenciales están desactivadas. Contáctese con un administrador.")
-        } else {
-          setError("Credenciales inválidas. Por favor, verifica tus datos.")
-        }
+      if (!result.ok) {
+        setError(result.error ?? "Error al iniciar sesión. Inténtalo nuevamente.")
         setIsLoading(false)
-      } else if ((result as any)?.ok) {
-        // Login exitoso, redirigir manualmente
-        router.push("/home")
-        router.refresh()
-      } else {
-        // Otro caso
-        setIsLoading(false)
+        return
       }
-      // Si no hay error, la redirección se maneja automáticamente
-    } catch (error: any) {
+
+      // Login exitoso: la cookie de sesión ya está establecida
+      router.push("/home")
+      router.refresh()
+    } catch (error) {
       console.error("Error en login:", error)
       setError("Error al iniciar sesión. Inténtalo nuevamente.")
       setIsLoading(false)

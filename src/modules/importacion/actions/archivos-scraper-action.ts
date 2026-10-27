@@ -8,6 +8,7 @@
 
 import { auth } from "@/shared/auth/nextauth"
 import { ROLES_CONFIG } from "@/config/roles"
+import { mensajeError } from '@/shared/utils/errores'
 import {
   listarArchivosScraper,
   leerJsonScraper,
@@ -62,7 +63,7 @@ export async function leerJsonScraperAction(rutaRelativa: string): Promise<{
     console.error("Error leyendo JSON del scraper:", error)
     return {
       success: false,
-      error: error instanceof Error ? error.message : "No se pudo leer el archivo",
+      error: mensajeError(error, "No se pudo leer el archivo"),
     }
   }
 }

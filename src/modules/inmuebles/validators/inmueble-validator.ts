@@ -31,6 +31,25 @@ const txtOpt = z
   .transform((v) => (v && v.trim() !== '' ? v.trim() : null))
   .nullish()
 
+/** Coordenada geográfica opcional con rango válido (rechaza valores absurdos) */
+const coordOpt = (min: number, max: number, etiqueta: string) =>
+  z
+    .union([z.number(), z.string()])
+    .nullish()
+    .transform((v) => {
+      if (v === undefined || v === null || v === '') return null
+      const n = typeof v === 'number' ? v : parseFloat(v)
+      return Number.isNaN(n) ? null : n
+    })
+    .refine(
+      (n) => n === null || (n >= min && n <= max),
+      `${etiqueta} fuera de rango (permitido: ${min} a ${max})`,
+    )
+    .nullish()
+
+const latOpt = coordOpt(-90, 90, 'La latitud')
+const lngOpt = coordOpt(-180, 180, 'La longitud')
+
 /** Schema para crear inmueble */
 export const createInmuebleValidator = z.object({
   codigoInmueble: z.string().min(1, 'El código del inmueble es obligatorio').max(50),
@@ -48,8 +67,8 @@ export const createInmuebleValidator = z.object({
   anoConstruccion: numOpt,
   descripcion: txtOpt,
   direccion: txtOpt,
-  lat: numOpt,
-  lng: numOpt,
+  lat: latOpt,
+  lng: lngOpt,
 })
 
 /** Schema para actualizar inmueble */

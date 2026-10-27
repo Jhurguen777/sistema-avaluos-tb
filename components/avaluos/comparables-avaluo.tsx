@@ -32,7 +32,7 @@ import {
   agregarComparableAction,
   actualizarComparableAction,
   eliminarComparableAction,
-} from "@/modules/avaluos/actions"
+} from "@/modules/comparables/actions"
 
 interface Comparable {
   id: string

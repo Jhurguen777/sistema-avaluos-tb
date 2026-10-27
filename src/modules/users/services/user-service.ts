@@ -54,6 +54,11 @@ export const userService = {
       throw new Error("No puedes cambiar tu propio rol")
     }
 
+    // Tampoco puede desactivarse a sí mismo vía update (evita dejar al sistema sin admins)
+    if (id === updatedBy && data.isActive === false) {
+      throw new Error("No puedes desactivar tu propio usuario")
+    }
+
     return await userRepository.update(id, data)
   },
 

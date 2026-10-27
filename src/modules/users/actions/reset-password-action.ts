@@ -12,6 +12,7 @@ import { userRepository } from "../repositories/user-repository"
 import { resetPasswordValidator } from "../validators/user-validator"
 import type { ResetPasswordInput } from "../validators/user-validator"
 import { auditService } from "@/shared/security/audit-service"
+import { mensajeError } from '@/shared/utils/errores'
 
 export async function resetPasswordAction(id: string, data: ResetPasswordInput) {
   try {
@@ -51,8 +52,8 @@ export async function resetPasswordAction(id: string, data: ResetPasswordInput) 
       message: "Password reseteado exitosamente",
       data: { tempPassword: validated.data.newPassword }
     }
-  } catch (error: any) {
+  } catch (error) {
     console.error("Error resetting password:", error)
-    return { success: false, error: error.message || "Error al resetear password" }
+    return { success: false, error: mensajeError(error, "Error al resetear password") }
   }
 }

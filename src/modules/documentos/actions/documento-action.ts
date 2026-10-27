@@ -15,6 +15,7 @@ import { auditService, AuditAction } from '@/shared/security/audit-service'
 import { documentoService } from '../services/documento-service'
 import { prisma } from '@/shared/database/prisma'
 import type { TipoDocumento } from '@prisma/client'
+import { mensajeError } from '@/shared/utils/errores'
 
 /** Tipos válidos del enum TipoDocumento (validación server-side del FormData) */
 const TIPOS_VALIDOS: TipoDocumento[] = [
@@ -112,9 +113,9 @@ export async function subirDocumentoAction(formData: FormData) {
     }
 
     return { success: true as const, data: { subidos, fallidos } }
-  } catch (error: any) {
+  } catch (error) {
     console.error('Error subiendo documento:', error)
-    return { success: false as const, error: error.message || 'Error al subir el documento' }
+    return { success: false as const, error: mensajeError(error, 'Error al subir el documento') }
   }
 }
 
@@ -127,9 +128,9 @@ export async function listarDocumentosAction(avaluoId: string) {
     }
     const docs = await documentoService.listarPorAvaluo(avaluoId)
     return { success: true as const, data: docs }
-  } catch (error: any) {
+  } catch (error) {
     console.error('Error listando documentos:', error)
-    return { success: false as const, error: error.message || 'Error al listar los documentos' }
+    return { success: false as const, error: mensajeError(error, 'Error al listar los documentos') }
   }
 }
 
@@ -197,8 +198,8 @@ export async function eliminarDocumentoAction(id: string) {
       recordId: id,
     })
     return { success: true as const, data: { id } }
-  } catch (error: any) {
+  } catch (error) {
     console.error('Error eliminando documento:', error)
-    return { success: false as const, error: error.message || 'Error al eliminar el documento' }
+    return { success: false as const, error: mensajeError(error, 'Error al eliminar el documento') }
   }
 }

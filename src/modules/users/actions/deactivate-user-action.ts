@@ -9,6 +9,7 @@ import { auth } from "@/shared/auth/nextauth"
 import { ROLES_CONFIG } from "@/config/roles"
 import { userService } from "../services/user-service"
 import { auditService } from "@/shared/security/audit-service"
+import { mensajeError } from '@/shared/utils/errores'
 
 export async function deactivateUserAction(id: string) {
   try {
@@ -36,8 +37,8 @@ export async function deactivateUserAction(id: string) {
     )
 
     return { success: true, data: user }
-  } catch (error: any) {
+  } catch (error) {
     console.error("Error deactivating user:", error)
-    return { success: false, error: error.message || "Error al desactivar usuario" }
+    return { success: false, error: mensajeError(error, "Error al desactivar usuario") }
   }
 }

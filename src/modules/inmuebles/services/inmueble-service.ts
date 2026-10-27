@@ -10,6 +10,15 @@ import path from 'path'
 import type { CreateInmuebleInput, UpdateInmuebleInput } from '../validators/inmueble-validator'
 import type { ProductCategoryEnum } from '@prisma/client'
 
+/** Traduce la colisión de unicidad (carrera check-then-create) a mensaje en español */
+function esCodigoDuplicado(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    (error as { code?: unknown }).code === 'P2002'
+  )
+}
+
 export const inmuebleService = {
   /** Crear inmueble */
   async create(data: CreateInmuebleInput, _createdBy: string) {
@@ -25,7 +34,14 @@ export const inmuebleService = {
     )
 
     const { categoria, ...resto } = data
-    return inmuebleRepository.create({ ...resto, categoryId })
+    try {
+      return await inmuebleRepository.create({ ...resto, categoryId })
+    } catch (error) {
+      if (esCodigoDuplicado(error)) {
+        throw new Error('Ya existe un inmueble con ese código')
+      }
+      throw error
+    }
   },
 
   /** Actualizar inmueble */
@@ -47,7 +63,14 @@ export const inmuebleService = {
       )
     }
 
-    return inmuebleRepository.update(id, payload)
+    try {
+      return await inmuebleRepository.update(id, payload)
+    } catch (error) {
+      if (esCodigoDuplicado(error)) {
+        throw new Error('Ya existe un inmueble con ese código')
+      }
+      throw error
+    }
   },
 
   /** Eliminar inmueble (no se permite si tiene avalúos asociados) */
@@ -67,8 +90,10 @@ export const inmuebleService = {
 
     await inmuebleRepository.delete(id)
 
-    // Borrar archivos físicos de public/uploads; se ignora el error si no existen
+    // Borrar archivos físicos de public/uploads; se ignora el error si no existen.
+    // Solo URLs internas de uploads (evita path traversal si la BD tuviera otra cosa)
     for (const img of imagenes) {
+      if (!img.url || !img.url.startsWith('/uploads/')) continue
       try {
         await unlink(path.join(process.cwd(), 'public', img.url))
       } catch (e) {

@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useMemo } from "react"
+import { useState, useMemo, useEffect, useRef } from "react"
 import { Card } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -40,6 +40,7 @@ import { useRouter } from "next/navigation"
 import { toast } from "@/components/ui/use-toast"
 import { crearAvaluoAction } from "@/modules/avaluos/actions"
 import { valorSugerido } from "@/config/valores-reposicion"
+import { HOMOLOGACION_CONFIG } from "@/config/homologacion"
 import { MapaUbicacion } from "@/components/avaluos/mapa-ubicacion"
 import { TablaReposicion } from "@/components/avaluos/tabla-reposicion"
 import { DocumentosWizard, type DocumentoWizard } from "@/components/avaluos/documentos-wizard"
@@ -113,6 +114,19 @@ const FACTORES_LABELS: { key: string; label: string; descripcion: string }[] = [
   { key: "factorMorfologico", label: "Fm - Morfología", descripcion: "Forma del lote" },
   { key: "factorServicios", label: "Fs - Servicios", descripcion: "Servicios básicos disponibles" },
 ]
+
+/** Clave del factor en la config de homologación (fuente única de rangos min/max) */
+const FACTOR_CONFIG_KEY: Record<string, keyof typeof HOMOLOGACION_CONFIG.factores> = {
+  factorUbicacion: "UBICACION",
+  factorVia: "VIA",
+  factorFrente: "FRENTE",
+  factorEsquina: "ESQUINA",
+  factorMorfologico: "MORFOLOGICO",
+  factorServicios: "SERVICIOS",
+}
+
+/** Clave de localStorage del borrador del wizard (protege contra pérdida de datos en campo) */
+const BORRADOR_KEY = "avaluo-wizard-borrador-v1"
 
 const steps = [
   { id: 1, name: "Categoría" },
@@ -217,6 +231,94 @@ export default function CrearAvaluoPage() {
     propietario: "",
     observaciones: "",
   })
+
+  // ───────────── Borrador en localStorage ─────────────
+  // El wizard se usa en campo: si el navegador se cierra o se recarga, se
+  // restaura todo lo capturado. Los ARCHIVOS de documentos no se persisten
+  // (no son serializables): el usuario debe volver a adjuntarlos.
+  const borradorHidratado = useRef(false)
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(BORRADOR_KEY)
+      if (!raw) {
+        borradorHidratado.current = true
+        return
+      }
+      const d = JSON.parse(raw)
+      if (d.currentStep != null) setCurrentStep(Math.min(11, Math.max(1, Number(d.currentStep) || 1)))
+      if (d.selectedCategory) setSelectedCategory(d.selectedCategory)
+      if (d.selectedOperation) setSelectedOperation(d.selectedOperation)
+      if (d.selectedTipoAvaluo) setSelectedTipoAvaluo(d.selectedTipoAvaluo)
+      if (d.ubicacion) setUbicacion((prev) => ({ ...prev, ...d.ubicacion }))
+      if (d.terreno) setTerreno((prev) => ({ ...prev, ...d.terreno }))
+      if (d.amenities) setAmenities((prev) => ({ ...prev, ...d.amenities }))
+      if (d.servicios) setServicios((prev) => ({ ...prev, ...d.servicios }))
+      if (d.tieneConstruccion != null) setTieneConstruccion(!!d.tieneConstruccion)
+      if (d.construccion) setConstruccion((prev) => ({ ...prev, ...d.construccion }))
+      if (d.factores) setFactores((prev) => ({ ...prev, ...d.factores }))
+      if (d.datosGenerales) setDatosGenerales((prev) => ({ ...prev, ...d.datosGenerales }))
+      if (d.metodoCalculo) setMetodoCalculo(d.metodoCalculo)
+      if (Array.isArray(d.comparablesSel)) setComparablesSel(d.comparablesSel)
+      if (d.selectedCategory || d.ubicacion?.lat != null) {
+        toast.info("Se restauró el borrador anterior. Los documentos adjuntos deben volver a cargarse.")
+      }
+    } catch {
+      // Borrador corrupto: se ignora silenciosamente
+    }
+    borradorHidratado.current = true
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  useEffect(() => {
+    if (!borradorHidratado.current) return
+    try {
+      window.localStorage.setItem(
+        BORRADOR_KEY,
+        JSON.stringify({
+          currentStep,
+          selectedCategory,
+          selectedOperation,
+          selectedTipoAvaluo,
+          ubicacion,
+          terreno,
+          amenities,
+          servicios,
+          tieneConstruccion,
+          construccion,
+          factores,
+          datosGenerales,
+          metodoCalculo,
+          comparablesSel,
+        }),
+      )
+    } catch {
+      // Cuota llena o almacenamiento no disponible: no bloquear al usuario
+    }
+  }, [
+    currentStep,
+    selectedCategory,
+    selectedOperation,
+    selectedTipoAvaluo,
+    ubicacion,
+    terreno,
+    amenities,
+    servicios,
+    tieneConstruccion,
+    construccion,
+    factores,
+    datosGenerales,
+    metodoCalculo,
+    comparablesSel,
+  ])
+
+  const limpiarBorrador = () => {
+    try {
+      window.localStorage.removeItem(BORRADOR_KEY)
+    } catch {
+      // ignorar
+    }
+  }
 
   // ───────────── Derived ─────────────
 
@@ -413,6 +515,8 @@ export default function CrearAvaluoPage() {
       const detalle = res.data
       setCreatedCodigo(detalle.codigo)
       setCreatedId(detalle.id)
+      // El avalúo se creó: el borrador ya no es necesario
+      limpiarBorrador()
 
       // Subir TODOS los documentos del wizard en una sola tanda (una llamada).
       if (documentos.length > 0) {
@@ -987,33 +1091,38 @@ export default function CrearAvaluoPage() {
                     <Calculator className="w-5 h-5 text-primary" />
                     Factores de homologación del sujeto
                   </h3>
-                  <p className="text-xs text-slate-500">Rango: 0.50 - 1.50</p>
+                  <p className="text-xs text-slate-500">Rango por factor: 0.80 - 1.50</p>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                  {FACTORES_LABELS.map((f) => (
-                    <div key={f.key} className="space-y-1.5">
-                      <Label className="text-xs text-slate-400">{f.label}</Label>
-                      <Input
-                        type="number"
-                        step="0.01"
-                        min="0.5"
-                        max="1.5"
-                        value={factores[f.key]}
-                        onChange={(e) => {
-                          const v = parseFloat(e.target.value)
-                          if (!Number.isNaN(v)) {
-                            const clamped = Math.min(1.5, Math.max(0.5, v))
-                            setFactores({ ...factores, [f.key]: String(clamped) })
-                          } else {
-                            setFactores({ ...factores, [f.key]: e.target.value })
-                          }
-                        }}
-                        className="bg-slate-800 border-slate-700 text-white"
-                      />
-                      <p className="text-[10px] text-slate-500">{f.descripcion}</p>
-                    </div>
-                  ))}
+                  {FACTORES_LABELS.map((f) => {
+                    const cfg = HOMOLOGACION_CONFIG.factores[FACTOR_CONFIG_KEY[f.key]]
+                    return (
+                      <div key={f.key} className="space-y-1.5">
+                        <Label className="text-xs text-slate-400">{f.label}</Label>
+                        <Input
+                          type="number"
+                          step="0.01"
+                          min={cfg.min}
+                          max={cfg.max}
+                          value={factores[f.key]}
+                          onChange={(e) => {
+                            const v = parseFloat(e.target.value)
+                            if (!Number.isNaN(v)) {
+                              const clamped = Math.min(cfg.max, Math.max(cfg.min, v))
+                              setFactores({ ...factores, [f.key]: String(clamped) })
+                            } else {
+                              setFactores({ ...factores, [f.key]: e.target.value })
+                            }
+                          }}
+                          className="bg-slate-800 border-slate-700 text-white"
+                        />
+                        <p className="text-[10px] text-slate-500">
+                          {f.descripcion} · rango {cfg.min} - {cfg.max}
+                        </p>
+                      </div>
+                    )
+                  })}
                 </div>
 
                 <div className="bg-primary/10 border border-primary/30 rounded-lg p-4">
@@ -1023,8 +1132,8 @@ export default function CrearAvaluoPage() {
                       <p className="text-2xl font-bold text-primary">{factorTotal.toFixed(4)}</p>
                     </div>
                     <div className="text-right">
-                      <p className="text-xs text-slate-500">Rango válido</p>
-                      <p className="text-sm text-slate-300">0.50 - 1.50</p>
+                      <p className="text-xs text-slate-500">Rango válido por factor</p>
+                      <p className="text-sm text-slate-300">según configuración</p>
                     </div>
                   </div>
                 </div>

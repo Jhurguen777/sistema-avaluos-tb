@@ -344,14 +344,24 @@ export default function AvaluoDetallePage() {
         cargarImagenDataUrl("/recurso2analityc2.png").catch(() => undefined),
       ])
 
-      // 5) Cálculos de depreciación / vida útil
+      // 5) Cálculos de depreciación / vida útil.
+      // El porcentaje del donut se DERIVA del resultado del cálculo (depreciación
+      // por tabla de estados) para ser coherente con el resumen de valores;
+      // el método lineal por antigüedad es solo el fallback sin resultado.
       const anoConstruccion = datos.anoConstruccion ?? datos.construcciones[0]?.anoConstruccion ?? null
       const vidaUtilTotal = datos.construcciones[0]?.vidaUtil ?? AVALUO_CONFIG.pdf.VIDA_UTIL_DEFAULT
       const anoActual = new Date().getFullYear()
       const anosTranscurridos = anoConstruccion ? Math.max(0, anoActual - anoConstruccion) : 0
       const vidaUtilRestante = Math.max(0, vidaUtilTotal - anosTranscurridos)
+      const resultadoParaDonut = datos.resultado
+      const valorReposicionDonut = resultadoParaDonut?.valorReposicion ?? 0
+      const depreciacionDonut = resultadoParaDonut?.depreciacion ?? 0
       const porcentajeDepreciacion =
-        vidaUtilTotal > 0 ? Math.min(100, (anosTranscurridos / vidaUtilTotal) * 100) : 0
+        valorReposicionDonut > 0
+          ? Math.min(100, Math.max(0, (depreciacionDonut / valorReposicionDonut) * 100))
+          : vidaUtilTotal > 0
+            ? Math.min(100, (anosTranscurridos / vidaUtilTotal) * 100)
+            : 0
 
       // 6) Servicios como lista legible
       const serviciosLista: string[] = []

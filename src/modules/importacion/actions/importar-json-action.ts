@@ -12,7 +12,9 @@
 
 import { auth } from "@/shared/auth/nextauth"
 import { prisma } from "@/shared/database/prisma"
+import { ROLES_CONFIG } from "@/config/roles"
 import { auditService } from "@/shared/security/audit-service"
+import { mensajeError } from "@/shared/utils/errores"
 import { importarValidator } from "../validators/importacion-validator"
 import type { RegistroAImportarInput } from "../validators/importacion-validator"
 import type { ImportarJsonResult } from "../types/importacion.types"
@@ -39,7 +41,7 @@ export async function importarJsonAction(input: unknown): Promise<{
     if (!session?.user) {
       return { success: false, error: "No autenticado" }
     }
-    if (session.user.role !== "ADMIN") {
+    if (!ROLES_CONFIG.tienePermiso(session.user.role ?? "", "configuracion.manage")) {
       return { success: false, error: "No autorizado. Solo administradores pueden importar JSON." }
     }
 
@@ -134,7 +136,8 @@ export async function importarJsonAction(input: unknown): Promise<{
     ])
 
     const insertados = prodResult.count
-    const omitidos = registros.length - insertados
+    // Sobre el lote ÚNICO (los duplicados internos ya se cuentan aparte en duplicadosEnLote)
+    const omitidos = registrosUnicos.length - insertados
     const duplicados = registrosUnicos.filter(r => setExistentes.has(r.codigo)).map(r => r.codigo)
 
     const result: ImportarJsonResult = {
@@ -165,7 +168,7 @@ export async function importarJsonAction(input: unknown): Promise<{
     console.error("Error importando JSON:", error)
     return {
       success: false,
-      error: error instanceof Error ? error.message : "No se pudo completar la importación.",
+      error: mensajeError(error, "No se pudo completar la importación."),
     }
   }
 }

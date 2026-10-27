@@ -6,7 +6,8 @@ import { Card } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { toast } from "@/components/ui/use-toast"
-import { listAvaluosAction } from "@/modules/avaluos/actions/avaluo-action"
+import { obtenerResumenReportesAction, listarReporteDetalleAction } from "@/modules/reportes/actions"
+import type { ReporteAvaluoRow, ReportesResumen } from "@/modules/reportes/types/reporte.types"
 import {
   FileText,
   Download,
@@ -24,18 +25,6 @@ import {
 type AvaluoEstado = "BORRADOR" | "EN_REVISION" | "APROBADO" | "RECHAZADO"
 type AvaluoTipo = "COMERCIAL" | "ALQUILER" | "VENTA_RAPIDA" | "CAPITAL_COMERCIAL"
 
-interface ReporteAvaluo {
-  id: string
-  codigo: string
-  tipo: AvaluoTipo
-  estado: AvaluoEstado
-  fechaElaboracion: string
-  propiedadNombre: string
-  valorTerreno?: number
-  valorConstruccion?: number
-  valorTotal?: number
-}
-
 const estados: { value: AvaluoEstado; label: string; color: string }[] = [
   { value: "BORRADOR", label: "Borrador", color: "text-slate-400 bg-slate-400/10 border-slate-400/30" },
   { value: "EN_REVISION", label: "En Revisión", color: "text-yellow-400 bg-yellow-400/10 border-yellow-400/30" },
@@ -51,33 +40,30 @@ const tipos: { value: AvaluoTipo; label: string }[] = [
 ]
 
 export default function ReportesPage() {
-  const [reportes, setReportes] = useState<ReporteAvaluo[]>([])
+  const [reportes, setReportes] = useState<ReporteAvaluoRow[]>([])
+  const [resumen, setResumen] = useState<ReportesResumen | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const [searchTerm, setSearchTerm] = useState("")
   const [filtroEstado, setFiltroEstado] = useState<string>("todos")
   const [filtroTipo, setFiltroTipo] = useState<string>("todos")
 
-  /** Cargar avalúos reales desde la BD */
+  /** Cargar avalúos reales desde la BD (resumen agregado en servidor + detalle paginado) */
   const loadReportes = useCallback(async () => {
     setIsLoading(true)
     try {
-      const result = await listAvaluosAction({ page: 1, limit: 100 })
-      if (result.success && result.data) {
-        setReportes(
-          result.data.avaluos.map((a) => ({
-            id: a.id,
-            codigo: a.codigo,
-            tipo: a.tipo,
-            estado: a.estado,
-            fechaElaboracion: (a.fechaElaboracion ?? a.createdAt).toISOString(),
-            propiedadNombre: a.nombreInmueble || a.codigoInmueble,
-            valorTerreno: a.valorTerreno ?? undefined,
-            valorConstruccion: a.valorConstruccion ?? undefined,
-            valorTotal: a.valorComercial ?? undefined,
-          })),
-        )
-      } else if (!result.success) {
-        toast.error("Error al cargar reportes", result.error)
+      const [resResumen, resDetalle] = await Promise.all([
+        obtenerResumenReportesAction(),
+        listarReporteDetalleAction({ page: 1, limit: 500 }),
+      ])
+      if (resResumen.success && resResumen.data) {
+        setResumen(resResumen.data)
+      } else if (!resResumen.success) {
+        toast.error("Error al cargar el resumen de reportes", resResumen.error)
+      }
+      if (resDetalle.success && resDetalle.data) {
+        setReportes(resDetalle.data.reportes)
+      } else if (!resDetalle.success) {
+        toast.error("Error al cargar reportes", resDetalle.error)
       }
     } catch (error) {
       console.error("Error cargando reportes:", error)
@@ -102,11 +88,6 @@ export default function ReportesPage() {
 
     return matchesSearch && matchesEstado && matchesTipo
   })
-
-  // Calcular estadísticas
-  const totalValor = reportes
-    .filter(r => r.estado === "APROBADO" && r.valorTotal)
-    .reduce((sum, r) => sum + (r.valorTotal || 0), 0)
 
   const getEstadoInfo = (estado: AvaluoEstado) => {
     return estados.find(e => e.value === estado) || estados[0]
@@ -174,7 +155,7 @@ export default function ReportesPage() {
               <FileText className="w-5 h-5" />
             </div>
             <div>
-              <div className="text-2xl font-bold text-white">{reportes.length}</div>
+              <div className="text-2xl font-bold text-white">{resumen?.total ?? 0}</div>
               <div className="text-xs text-slate-400">Total Avalúos</div>
             </div>
           </div>
@@ -187,7 +168,7 @@ export default function ReportesPage() {
             </div>
             <div>
               <div className="text-2xl font-bold text-white">
-                {reportes.filter(r => r.estado === "APROBADO").length}
+                {resumen?.porEstado.APROBADO ?? 0}
               </div>
               <div className="text-xs text-slate-400">Aprobados</div>
             </div>
@@ -201,7 +182,7 @@ export default function ReportesPage() {
             </div>
             <div>
               <div className="text-2xl font-bold text-white">
-                {reportes.filter(r => r.estado === "EN_REVISION").length}
+                {resumen?.porEstado.EN_REVISION ?? 0}
               </div>
               <div className="text-xs text-slate-400">En Revisión</div>
             </div>
@@ -215,7 +196,7 @@ export default function ReportesPage() {
             </div>
             <div>
               <div className="text-xl font-bold text-white">
-                ${totalValor.toLocaleString()}
+                ${(resumen?.valorTotalAprobados ?? 0).toLocaleString()}
               </div>
               <div className="text-xs text-slate-400">Valor Total</div>
             </div>
@@ -384,25 +365,19 @@ export default function ReportesPage() {
               <div className="bg-slate-800/50 rounded-lg p-3">
                 <p className="text-xs text-slate-500 mb-1">Valor Terreno Promedio</p>
                 <p className="text-lg font-semibold text-blue-400">
-                  ${reportes.filter(r => r.valorTerreno).length > 0
-                    ? Math.round(reportes.filter(r => r.valorTerreno).reduce((sum, r) => sum + (r.valorTerreno || 0), 0) / reportes.filter(r => r.valorTerreno).length).toLocaleString()
-                    : "0"}
+                  ${(resumen?.promedios.terreno ?? 0).toLocaleString()}
                 </p>
               </div>
               <div className="bg-slate-800/50 rounded-lg p-3">
                 <p className="text-xs text-slate-500 mb-1">Valor Construcción Promedio</p>
                 <p className="text-lg font-semibold text-purple-400">
-                  ${reportes.filter(r => r.valorConstruccion).length > 0
-                    ? Math.round(reportes.filter(r => r.valorConstruccion).reduce((sum, r) => sum + (r.valorConstruccion || 0), 0) / reportes.filter(r => r.valorConstruccion).length).toLocaleString()
-                    : "0"}
+                  ${(resumen?.promedios.construccion ?? 0).toLocaleString()}
                 </p>
               </div>
               <div className="bg-slate-800/50 rounded-lg p-3">
                 <p className="text-xs text-slate-500 mb-1">Valor Total Promedio</p>
                 <p className="text-lg font-semibold text-green-400">
-                  ${reportes.filter(r => r.valorTotal).length > 0
-                    ? Math.round(reportes.filter(r => r.valorTotal).reduce((sum, r) => sum + (r.valorTotal || 0), 0) / reportes.filter(r => r.valorTotal).length).toLocaleString()
-                    : "0"}
+                  ${(resumen?.promedios.total ?? 0).toLocaleString()}
                 </p>
               </div>
             </div>

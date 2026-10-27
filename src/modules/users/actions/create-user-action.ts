@@ -11,6 +11,7 @@ import { userService } from "../services/user-service"
 import { createUserValidator } from "../validators/user-validator"
 import type { CreateUserInput } from "../validators/user-validator"
 import { auditService } from "@/shared/security/audit-service"
+import { mensajeError } from '@/shared/utils/errores'
 
 export async function createUserAction(data: CreateUserInput) {
   try {
@@ -55,8 +56,8 @@ export async function createUserAction(data: CreateUserInput) {
         tempPassword // Retornar para mostrar al admin
       }
     }
-  } catch (error: any) {
+  } catch (error) {
     console.error("Error creating user:", error)
-    return { success: false, error: error.message || "Error al crear usuario" }
+    return { success: false, error: mensajeError(error, "Error al crear usuario") }
   }
 }

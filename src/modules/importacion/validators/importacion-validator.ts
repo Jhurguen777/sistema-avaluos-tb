@@ -31,8 +31,18 @@ export const registroAImportarValidator = z.object({
   departamento: z.string().max(200).nullable().optional(),
   municipio: z.string().max(200).nullable().optional(),
   pais: z.string().min(1).max(100).default("Bolivia"),
-  lat: z.number().nullable().optional(),
-  lng: z.number().nullable().optional(),
+  lat: z
+    .number()
+    .min(-90, "Latitud fuera de rango (permitido: -90 a 90)")
+    .max(90, "Latitud fuera de rango (permitido: -90 a 90)")
+    .nullable()
+    .optional(),
+  lng: z
+    .number()
+    .min(-180, "Longitud fuera de rango (permitido: -180 a 180)")
+    .max(180, "Longitud fuera de rango (permitido: -180 a 180)")
+    .nullable()
+    .optional(),
 })
 
 export type RegistroAImportarInput = z.infer<typeof registroAImportarValidator>

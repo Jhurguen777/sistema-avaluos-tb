@@ -8,8 +8,10 @@
 "use server"
 
 import { auth } from "@/shared/auth/nextauth"
+import { ROLES_CONFIG } from "@/config/roles"
 import { importacionService } from "../services/importacion-service"
 import type { AnalizarJsonResult } from "../types/importacion.types"
+import { mensajeError } from '@/shared/utils/errores'
 
 /**
  * @param jsonRaw - Contenido del JSON ya parseado (array de registros).
@@ -29,7 +31,7 @@ export async function analizarJsonAction(
     if (!session?.user) {
       return { success: false, error: "No autenticado" }
     }
-    if (session.user.role !== "ADMIN") {
+    if (!ROLES_CONFIG.tienePermiso(session.user.role ?? "", "configuracion.manage")) {
       return { success: false, error: "No autorizado. Solo administradores pueden importar JSON." }
     }
 
@@ -56,7 +58,7 @@ export async function analizarJsonAction(
     console.error("Error analizando JSON:", error)
     return {
       success: false,
-      error: error instanceof Error ? error.message : "No se pudo analizar el JSON. Verifique que sea un array válido.",
+      error: mensajeError(error, "No se pudo analizar el JSON. Verifique que sea un array válido."),
     }
   }
 }

@@ -121,18 +121,29 @@ async function fetchOverpass(lat: number, lng: number, radio: number): Promise<E
 export const radarService = {
   /**
    * Genera (o regenera) el radar de equipamientos para un avalúo.
-   * Requiere que el inmueble asociado tenga lat/lng.
+   * Requiere que el inmueble asociado tenga lat/lng válidos y que el avalúo
+   * no esté APROBADO (el PDF aprobado debe corresponder a la BD).
    */
   async generar(avaluoId: string, radio: number) {
+    if (!Number.isInteger(radio) || radio < 100 || radio > 5000) {
+      throw new Error(`El radio de búsqueda debe estar entre 100 y 5000 metros`)
+    }
+
     const avaluo = await prisma.avaluo.findUnique({
       where: { id: avaluoId },
       include: { product: true },
     })
     if (!avaluo) throw new Error('Avalúo no encontrado')
+    if (avaluo.estado === 'APROBADO') {
+      throw new Error('No se puede modificar el radar de un avalúo aprobado')
+    }
     const lat = avaluo.product?.lat
     const lng = avaluo.product?.lng
     if (lat == null || lng == null) {
       throw new Error('El inmueble no tiene coordenadas. Edita el inmueble para asignar lat/lng.')
+    }
+    if (lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+      throw new Error('Las coordenadas del inmueble son inválidas. Edita el inmueble para corregir lat/lng.')
     }
 
     const elementos = await fetchOverpass(lat, lng, radio)
@@ -186,8 +197,18 @@ export const radarService = {
     return entorno
   },
 
-  /** Elimina un equipamiento concreto por su ID (borrado permanente de la BD) */
+  /**
+   * Elimina un equipamiento concreto por su ID (borrado permanente de la BD).
+   * Rechaza si pertenece a un avalúo APROBADO (inmutabilidad del expediente).
+   */
   async eliminarEquipamiento(equipamientoId: string) {
+    const equipamiento = await prisma.equipamiento.findUnique({
+      where: { id: equipamientoId },
+      select: { entorno: { select: { avaluo: { select: { estado: true } } } } },
+    })
+    if (equipamiento?.entorno.avaluo.estado === 'APROBADO') {
+      throw new Error('No se puede modificar el radar de un avalúo aprobado')
+    }
     return prisma.equipamiento.delete({ where: { id: equipamientoId } })
   },
 }

@@ -1,5 +1,8 @@
 /**
  * Barrel export de acciones del módulo avaluos
+ *
+ * Nota: las actions de comparables viven en `@/modules/comparables/actions`
+ * (módulo dueño de esa lógica desde el refactor de modularización).
  */
 
 export {
@@ -9,11 +12,7 @@ export {
   getAvaluoAction,
   cambiarEstadoAvaluoAction,
   actualizarAvaluoAction,
-  agregarComparableAction,
-  actualizarComparableAction,
-  eliminarComparableAction,
   eliminarAvaluoAction,
-  buscarComparablesCercanosAction,
 } from './avaluo-action'
 
 export { obtenerDatosPdfAction } from './pdf-data-action'

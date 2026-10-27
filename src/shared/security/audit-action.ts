@@ -32,7 +32,14 @@ export async function listAuditLogsAction(params: {
       return { success: false as const, error: "No autorizado. Solo administradores pueden ver la auditoría" }
     }
 
-    const result = await auditService.getLogs(params)
+    // Acotar paginación: evitar consultas masivas desde el cliente
+    const paramsAcotados = {
+      ...params,
+      take: Math.min(Math.max(params.take ?? 50, 1), 200),
+      skip: Math.max(params.skip ?? 0, 0),
+    }
+
+    const result = await auditService.getLogs(paramsAcotados)
     return { success: true as const, data: result }
   } catch (error) {
     console.error("Error listando logs de auditoría:", error)
