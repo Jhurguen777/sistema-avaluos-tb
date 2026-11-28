@@ -10,7 +10,7 @@
 "use server"
 
 import { auth } from "@/shared/auth/nextauth"
-import { ROLES_CONFIG } from "@/config/roles"
+import { tienePermisoEfectivo } from "@/shared/security/permisos-efectivos"
 import { prisma } from "@/shared/database/prisma"
 import { mensajeError } from '@/shared/utils/errores'
 import type { ProductCategoryEnum } from "@prisma/client"
@@ -29,7 +29,7 @@ export async function obtenerCategoriasAction(): Promise<{
     if (!session?.user) {
       return { success: false, error: "No autenticado" }
     }
-    if (!ROLES_CONFIG.tienePermiso(session.user.role ?? "", "configuracion.manage")) {
+    if (!tienePermisoEfectivo(session.user, "configuracion.manage")) {
       return { success: false, error: "No autorizado. Solo administradores pueden importar JSON." }
     }
 

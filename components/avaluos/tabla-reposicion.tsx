@@ -1,10 +1,16 @@
 "use client"
 
+import { useEffect, useState } from "react"
 import { Card } from "@/components/ui/card"
 import { VALORES_REPOSICION, ANTIGUEDAD_POR_ESTADO } from "@/config/valores-reposicion"
+import { obtenerConfigAvaluoAction } from "@/shared/config/config-action"
 import type { CategoriaConstructiva } from "@/constants/categorias-constructivas"
 import type { EstadoConservacion } from "@/constants/estados-conservacion"
 import { Check, Table2 } from "lucide-react"
+
+/** Celda de la tabla: {min,max} para estados normales, {costo} para DEMOLICION */
+type CeldaTabla = { min?: number; max?: number } | { costo: number }
+type TablaValores = Record<string, Record<string, CeldaTabla>>
 
 interface TablaReposicionProps {
   categoriaSel?: CategoriaConstructiva | ""
@@ -37,17 +43,10 @@ function antiguedadTexto(est: EstadoConservacion): string {
   return `${a.min}-${a.max} años`
 }
 
-/** Devuelve el texto a mostrar en cada celda (rango o costo). */
-function celdaTexto(cat: CategoriaConstructiva, est: EstadoConservacion): string {
-  const celda = VALORES_REPOSICION[cat][est]
-  if ("costo" in celda) {
-    return `costo ${celda.costo}`
-  }
-  return `${celda.min}–${celda.max}`
-}
-
 /**
  * Tabla de valores de reposición (USD/m²) por categoría × estado.
+ * Muestra la tabla REAL en uso (DB sobre defaults vía obtenerConfigAvaluoAction),
+ * para que lo que el valuador ve coincida con lo que calcula el servidor.
  * Solo lectura: refleja la selección hecha en los dropdowns del formulario.
  * - Desktop (≥ sm): tabla con resaltado cruzado fila+columna de la selección.
  * - Móvil (< sm): tarjeta destacada con la selección + categorías colapsables.
@@ -57,7 +56,31 @@ export function TablaReposicion({
   estadoSel = "",
   valorUnitarioActual,
 }: TablaReposicionProps) {
+  // Arranca con los defaults TS; al cargar, se reemplaza por la config real de la DB
+  const [tabla, setTabla] = useState<TablaValores>(VALORES_REPOSICION as unknown as TablaValores)
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        const res = await obtenerConfigAvaluoAction()
+        if (res.success) setTabla(res.data.valoresReposicion as unknown as TablaValores)
+      } catch {
+        // Sin config: se quedan los defaults (misma fuente que el fallback del servidor)
+      }
+    })()
+  }, [])
+
   const haySeleccion = Boolean(categoriaSel && estadoSel)
+
+  /** Devuelve el texto a mostrar en cada celda (rango o costo). */
+  const celdaTexto = (cat: CategoriaConstructiva, est: EstadoConservacion): string => {
+    const celda = tabla[cat]?.[est]
+    if (!celda) return "—"
+    if ("costo" in celda) {
+      return `costo ${celda.costo}`
+    }
+    return `${celda.min}–${celda.max}`
+  }
 
   return (
     <Card className="border-2 border-slate-800 bg-slate-900/50">

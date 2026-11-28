@@ -29,6 +29,16 @@ export interface EquipamientoPdfDTO {
   lng: number
 }
 
+/** DTO de un documento del expediente (para el checklist y anexos del PDF) */
+export interface DocumentoPdfDTO {
+  id: string
+  tipo: string
+  nombreArchivo: string
+  descripcion: string | null
+  fecha: Date
+  mimeType: string
+}
+
 /** DTO del resultado (todos los valores relevantes) */
 export interface ResultadoPdfDTO {
   valorTerreno: number
@@ -129,6 +139,9 @@ export interface DatosPdfAvaluo {
   radioAnalisis: number
   equipamientos: EquipamientoPdfDTO[]
 
+  // Documentos del expediente (checklist en el PDF)
+  documentos: DocumentoPdfDTO[]
+
   // Fotografías del inmueble
   fotos: FotoPdfDTO[]
 }
@@ -163,6 +176,7 @@ export async function obtenerDatosPdfAction(avaluoId: string): Promise<
       factoresHomologacion: true,
       resultados: true,
       entorno: { include: { equipamientos: { orderBy: { distancia: 'asc' } } } },
+      documentos: { orderBy: { createdAt: 'asc' } },
       creator: { select: { id: true, name: true, email: true } },
       approver: { select: { id: true, name: true } },
     },
@@ -272,6 +286,15 @@ export async function obtenerDatosPdfAction(avaluoId: string): Promise<
       distancia: e.distancia,
       lat: e.lat,
       lng: e.lng,
+    })),
+
+    documentos: a.documentos.map((d) => ({
+      id: d.id,
+      tipo: d.tipo,
+      nombreArchivo: d.originalName || d.fileName,
+      descripcion: d.descripcion ?? null,
+      fecha: d.createdAt,
+      mimeType: d.mimeType,
     })),
 
     fotos: (p?.images ?? []).map((img) => ({

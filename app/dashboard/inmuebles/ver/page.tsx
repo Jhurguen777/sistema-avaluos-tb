@@ -52,6 +52,9 @@ export default function VerInmueblesPage() {
               categoria: p.categoria,
             }))
           setProperties(mapeadas)
+        } else if (!result.success) {
+          // Sin este branch, un fallo mostraba el mapa vacío en silencio
+          toast.error("Error al cargar los inmuebles del mapa", result.error)
         }
       } catch (error) {
         console.error("Error cargando propiedades:", error)

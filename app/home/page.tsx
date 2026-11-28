@@ -20,6 +20,9 @@ import {
 } from "lucide-react"
 import Link from "next/link"
 import Image from "next/image"
+import { SignOutButton } from "@/components/sign-out-button"
+import { IndicadorScraping } from "@/components/scraping-indicator"
+import { Toaster } from "@/components/ui/toaster"
 
 export default async function HomePage() {
   const session = await auth()
@@ -80,7 +83,7 @@ export default async function HomePage() {
                   <div className="absolute inset-0 bg-gradient-to-tr from-purple-500/20 to-blue-500/20 rounded-xl blur-xl" />
                   {/* Logo */}
                   <Image
-                    src="/recurso2analityc2.png"
+                    src="/logo-365soft-icono-blanco.png"
                     alt="Avaluos 365soft"
                     width={40}
                     height={40}
@@ -106,12 +109,16 @@ export default async function HomePage() {
                   <span className="hidden sm:inline">Home</span>
                 </button>
               </Link>
-              <Link href="/dashboard">
-                <button className="flex items-center gap-2 px-3 sm:px-4 py-2 text-sm font-medium text-white bg-secondary/20 hover:bg-secondary/30 rounded-lg transition-all duration-200 border border-secondary/30">
-                  <LayoutDashboard className="w-4 h-4" />
-                  <span className="hidden sm:inline">Panel Admin</span>
-                </button>
-              </Link>
+              {/* Panel Admin: solo ADMIN (/dashboard hace redirect para otros roles) */}
+              {userRole === "ADMIN" && (
+                <Link href="/dashboard">
+                  <button className="flex items-center gap-2 px-3 sm:px-4 py-2 text-sm font-medium text-white bg-secondary/20 hover:bg-secondary/30 rounded-lg transition-all duration-200 border border-secondary/30">
+                    <LayoutDashboard className="w-4 h-4" />
+                    <span className="hidden sm:inline">Panel Admin</span>
+                  </button>
+                </Link>
+              )}
+              <SignOutButton variant="header" />
             </nav>
           </div>
         </div>
@@ -216,8 +223,8 @@ export default async function HomePage() {
                     }}
                   >
                     <Image
-                      src="/recurso2analityc2.png"
-                      alt="Alfa Analitycs"
+                      src="/logo-365soft-icono-blanco.png"
+                      alt="Avalúos 365soft"
                       width={32}
                       height={32}
                       className="relative w-8 h-8 object-contain"
@@ -289,6 +296,10 @@ export default async function HomePage() {
           </div>
         </div>
       </footer>
+
+      {/* Indicador flotante: scraping corriendo en segundo plano + toasts */}
+      <IndicadorScraping />
+      <Toaster />
     </div>
   )
 }

@@ -11,11 +11,34 @@
 
 import { auth } from "@/shared/auth/nextauth"
 import { prisma } from "@/shared/database/prisma"
-import { invalidateConfigCache } from "@/shared/config/config-loader"
+import { invalidateConfigCache, loadConfigAvaluo } from "@/shared/config/config-loader"
+import { tienePermisoEfectivo } from "@/shared/security/permisos-efectivos"
 import { toNum } from "@/shared/database/decimal"
 
-function isAdmin(role: string | null | undefined): boolean {
-  return role === "ADMIN"
+function isAdmin(session: { user?: { role?: string | null } | null } | null): boolean {
+  // Matriz RBAC: la escritura de config pertenece al permiso 'configuracion.manage' (ADMIN)
+  return tienePermisoEfectivo(session?.user, "configuracion.manage")
+}
+
+// ==================== CONFIG COMPLETA ====================
+
+/**
+ * Devuelve la configuración completa de avalúos (valores de reposición +
+ * parámetros) ya fusionada: DB sobre defaults. La usa el wizard para que el
+ * preview muestre EXACTAMENTE los números con los que el servidor calculará.
+ */
+export async function obtenerConfigAvaluoAction() {
+  try {
+    const session = await auth()
+    if (!session?.user) {
+      return { success: false as const, error: "No autenticado" }
+    }
+    const config = await loadConfigAvaluo()
+    return { success: true as const, data: config }
+  } catch (error) {
+    console.error("Error obteniendo configuración de avalúos:", error)
+    return { success: false as const, error: "Error al obtener la configuración" }
+  }
 }
 
 // ==================== VALORES DE REPOSICIÓN ====================
@@ -65,7 +88,7 @@ export async function updateValorReposicionAction(
     if (!session?.user) {
       return { success: false as const, error: "No autenticado" }
     }
-    if (!isAdmin(session.user.role)) {
+    if (!isAdmin(session)) {
       return { success: false as const, error: "No autorizado. Solo administradores pueden editar los valores." }
     }
 
@@ -130,7 +153,7 @@ export async function updateParametroAction(id: string, valor: string) {
     if (!session?.user) {
       return { success: false as const, error: "No autenticado" }
     }
-    if (!isAdmin(session.user.role)) {
+    if (!isAdmin(session)) {
       return { success: false as const, error: "No autorizado. Solo administradores pueden editar los parámetros." }
     }
 

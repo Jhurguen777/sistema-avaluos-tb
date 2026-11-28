@@ -11,7 +11,7 @@ const peticionItemSchema = z.object({
 })
 
 /** Dominios permitidos (hostname exacto o subdominio) */
-const DOMINIOS_PERMITIDOS = ["c21.com.bo", "remax.bo"]
+const DOMINIOS_PERMITIDOS = ["c21.com.bo", "remax.bo", "alfa.bo"]
 
 function esHostPermitido(url: string): boolean {
   try {
@@ -32,7 +32,7 @@ export const iniciarScrapingSchema = z
   .refine(
     (data) => data.items.every((item) => esHostPermitido(item.url)),
     {
-      message: "Las URLs deben ser de c21.com.bo o remax.bo",
+      message: "Las URLs deben ser de c21.com.bo, remax.bo o alfa.bo",
       path: ["items"],
     },
   )

@@ -626,7 +626,7 @@ export function ImportadorJson() {
                   onClick={() => seleccionarGrupo(filtro, true)}
                   className="h-7 text-xs border-slate-700"
                 >
-                  Marcar grupo visible
+                  Marcar grupo filtrado
                 </Button>
                 <Button
                   size="sm"
@@ -634,7 +634,7 @@ export function ImportadorJson() {
                   onClick={() => seleccionarGrupo(filtro, false)}
                   className="h-7 text-xs border-slate-700"
                 >
-                  Desmarcar grupo visible
+                  Desmarcar grupo filtrado
                 </Button>
                 <span className="ml-auto self-center text-slate-400">
                   Seleccionados: <strong className="text-white">{seleccionados.size}</strong>

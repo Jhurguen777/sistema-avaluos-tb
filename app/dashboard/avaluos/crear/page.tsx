@@ -10,7 +10,6 @@ import {
   DialogContent,
   DialogHeader,
   DialogTitle,
-  DialogFooter,
 } from "@/components/ui/dialog"
 import {
   Select,
@@ -41,11 +40,15 @@ import { toast } from "@/components/ui/use-toast"
 import { crearAvaluoAction } from "@/modules/avaluos/actions"
 import { valorSugerido } from "@/config/valores-reposicion"
 import { HOMOLOGACION_CONFIG } from "@/config/homologacion"
+import { obtenerConfigAvaluoAction } from "@/shared/config/config-action"
+import type { ConfigAvaluo } from "@/shared/config/config-loader"
 import { MapaUbicacion } from "@/components/avaluos/mapa-ubicacion"
 import { TablaReposicion } from "@/components/avaluos/tabla-reposicion"
 import { DocumentosWizard, type DocumentoWizard } from "@/components/avaluos/documentos-wizard"
 import { ComparablesMapa } from "@/components/avaluos/comparables-mapa"
-import type { ComparableCercanoDTO, MetodoCalculoTerreno } from "@/modules/avaluos/types/avaluo.types"
+import { StepperHorizontal } from "@/components/avaluos/stepper-horizontal"
+import type { MetodoCalculoTerreno } from "@/modules/avaluos/types/avaluo.types"
+import type { ComparableCercanoDTO } from "@/modules/comparables/types/comparable.types"
 import type { CategoriaConstructiva } from "@/constants/categorias-constructivas"
 import type { EstadoConservacion } from "@/constants/estados-conservacion"
 
@@ -75,6 +78,24 @@ const tiposAvaluo: { value: AvaluoTipo; label: string; descuento: string }[] = [
   { value: "CAPITAL_COMERCIAL", label: "Capital Comercial", descuento: "−10% sobre el valor comercial" },
   { value: "ALQUILER", label: "Alquiler", descuento: "0.8% mensual del valor comercial" },
 ]
+
+/**
+ * Descuento legible por tipo de avalúo, con los PORCENTAJES REALES de la
+ * configuración de la DB (no los hardcodeados), para que el preview coincida
+ * con lo que calcula el servidor.
+ */
+const descuentoTipoAvaluo = (t: AvaluoTipo, config: ConfigAvaluo | null): string => {
+  switch (t) {
+    case "COMERCIAL":
+      return "Sin descuento (valor de mercado)"
+    case "VENTA_RAPIDA":
+      return `−${Math.round((config?.descuentoVentaRapida ?? 0.15) * 100)}% sobre el valor comercial`
+    case "CAPITAL_COMERCIAL":
+      return `−${Math.round((config?.descuentoCapitalComercial ?? 0.1) * 100)}% sobre el valor comercial`
+    case "ALQUILER":
+      return `${((config?.alquilerMensual ?? 0.008) * 100).toFixed(1)}% mensual del valor comercial`
+  }
+}
 
 const FORMAS_LOTE = [
   { value: "REGULAR", label: "Regular" },
@@ -110,7 +131,7 @@ const FACTORES_LABELS: { key: string; label: string; descripcion: string }[] = [
   { key: "factorUbicacion", label: "Fub - Ubicación", descripcion: "Zona / Barrio" },
   { key: "factorVia", label: "Fvia - Vía", descripcion: "Tipo de calle / accesibilidad" },
   { key: "factorFrente", label: "Fff - Frente-Fondo", descripcion: "Relación frente-fondo del lote" },
-  { key: "factorEsquina", label: "Fi - Inclinación", descripcion: "Topografía / pendiente" },
+  { key: "factorEsquina", label: "Fi - Esquina", descripcion: "Ubicación en esquina (factor ≥ 1)" },
   { key: "factorMorfologico", label: "Fm - Morfología", descripcion: "Forma del lote" },
   { key: "factorServicios", label: "Fs - Servicios", descripcion: "Servicios básicos disponibles" },
 ]
@@ -129,17 +150,16 @@ const FACTOR_CONFIG_KEY: Record<string, keyof typeof HOMOLOGACION_CONFIG.factore
 const BORRADOR_KEY = "avaluo-wizard-borrador-v1"
 
 const steps = [
-  { id: 1, name: "Categoría" },
-  { id: 2, name: "Operación" },
-  { id: 3, name: "Ubicación" },
-  { id: 4, name: "Terreno" },
-  { id: 5, name: "Comodidades" },
-  { id: 6, name: "Documentos" },
-  { id: 7, name: "Construcción" },
-  { id: 8, name: "Factores" },
-  { id: 9, name: "Comparables" },
-  { id: 10, name: "Radar" },
-  { id: 11, name: "Finalizar" },
+  { id: 1, name: "Categoría y Operación" },
+  { id: 2, name: "Ubicación" },
+  { id: 3, name: "Terreno" },
+  { id: 4, name: "Comodidades" },
+  { id: 5, name: "Documentos" },
+  { id: 6, name: "Construcción" },
+  { id: 7, name: "Factores" },
+  { id: 8, name: "Comparables" },
+  { id: 9, name: "Radar" },
+  { id: 10, name: "Finalizar" },
 ]
 
 interface ConstrForm {
@@ -224,6 +244,13 @@ export default function CrearAvaluoPage() {
   // PASO 9 - Comparables
   const [comparablesSel, setComparablesSel] = useState<ComparableCercanoDTO[]>([])
   const [metodoCalculo, setMetodoCalculo] = useState<MetodoCalculoTerreno>("SIMPLE")
+  /** Factores de homologación por comparable (id → 6 factores, precargados en 1 = sin ajuste) */
+  const [factoresComparables, setFactoresComparables] = useState<
+    Record<string, Record<string, string>>
+  >({})
+
+  // Configuración de avalúos cargada de la DB (valores de reposición + descuentos reales)
+  const [configAvaluo, setConfigAvaluo] = useState<ConfigAvaluo | null>(null)
 
   // DATOS GENERALES (paso 6 también incluye solicitante/propietario)
   const [datosGenerales, setDatosGenerales] = useState({
@@ -231,6 +258,23 @@ export default function CrearAvaluoPage() {
     propietario: "",
     observaciones: "",
   })
+
+  // ───────────── Config real de la DB (preview = lo que se guarda) ─────────────
+  useEffect(() => {
+    void (async () => {
+      try {
+        const res = await obtenerConfigAvaluoAction()
+        if (res.success) setConfigAvaluo(res.data)
+      } catch (e) {
+        console.error("Error cargando config de avalúos:", e)
+        // Sin config: el preview usa los defaults TS (valorSugerido/0.15/0.10/0.008)
+      }
+    })()
+  }, [])
+
+  // NOTA: los factores por comparable NO se precargan en estado — los inputs y
+  // los cálculos hacen fallback a "1" (sin ajuste); el estado solo guarda lo
+  // que el valuador ajusta explícitamente.
 
   // ───────────── Borrador en localStorage ─────────────
   // El wizard se usa en campo: si el navegador se cierra o se recarga, se
@@ -246,7 +290,11 @@ export default function CrearAvaluoPage() {
         return
       }
       const d = JSON.parse(raw)
-      if (d.currentStep != null) setCurrentStep(Math.min(11, Math.max(1, Number(d.currentStep) || 1)))
+      if (d.currentStep != null) {
+        // Remapea borradores viejos (11 pasos): los pasos 3+ corren uno a la izquierda
+        const oldStep = Math.max(1, Number(d.currentStep) || 1)
+        setCurrentStep(Math.min(steps.length, Math.max(1, oldStep >= 3 ? oldStep - 1 : 1)))
+      }
       if (d.selectedCategory) setSelectedCategory(d.selectedCategory)
       if (d.selectedOperation) setSelectedOperation(d.selectedOperation)
       if (d.selectedTipoAvaluo) setSelectedTipoAvaluo(d.selectedTipoAvaluo)
@@ -260,6 +308,14 @@ export default function CrearAvaluoPage() {
       if (d.datosGenerales) setDatosGenerales((prev) => ({ ...prev, ...d.datosGenerales }))
       if (d.metodoCalculo) setMetodoCalculo(d.metodoCalculo)
       if (Array.isArray(d.comparablesSel)) setComparablesSel(d.comparablesSel)
+      if (d.factoresComparables && typeof d.factoresComparables === "object") {
+        // Solo entradas válidas (id → objeto de strings)
+        const fc: Record<string, Record<string, string>> = {}
+        for (const [id, f] of Object.entries(d.factoresComparables as Record<string, unknown>)) {
+          if (f && typeof f === "object") fc[id] = f as Record<string, string>
+        }
+        setFactoresComparables(fc)
+      }
       if (d.selectedCategory || d.ubicacion?.lat != null) {
         toast.info("Se restauró el borrador anterior. Los documentos adjuntos deben volver a cargarse.")
       }
@@ -290,6 +346,7 @@ export default function CrearAvaluoPage() {
           datosGenerales,
           metodoCalculo,
           comparablesSel,
+          factoresComparables,
         }),
       )
     } catch {
@@ -310,6 +367,7 @@ export default function CrearAvaluoPage() {
     datosGenerales,
     metodoCalculo,
     comparablesSel,
+    factoresComparables,
   ])
 
   const limpiarBorrador = () => {
@@ -318,6 +376,43 @@ export default function CrearAvaluoPage() {
     } catch {
       // ignorar
     }
+  }
+
+  /** Resetea TODOS los estados del wizard (usado por "Crear otro" para no heredar datos del avalúo recién creado) */
+  const resetWizard = () => {
+    setCurrentStep(1)
+    setSelectedCategory(null)
+    setSelectedOperation(null)
+    setSelectedTipoAvaluo(null)
+    setUbicacion({ direccion: "", zona: "", lat: null, lng: null })
+    setTerreno({
+      superficieUtil: "",
+      superficieConstruida: "",
+      frente: "",
+      fondo: "",
+      formaLote: "",
+      esquina: false,
+      tipoVia: "CALLE",
+      valorUnitarioManual: "",
+    })
+    setAmenities({ habitaciones: "", banos: "", cocheras: "", ambientes: "" })
+    setServicios({ luz: false, agua: false, alcantarillado: false, gas: false, otros: "" })
+    setDocumentos([])
+    setTieneConstruccion(true)
+    setConstruccion({ id: "1", categoria: "", estado: "", anoConstruccion: "", superficieM2: "", tipo: "Principal" })
+    setFactores({
+      factorUbicacion: "1.0",
+      factorVia: "1.0",
+      factorFrente: "1.0",
+      factorEsquina: "1.0",
+      factorMorfologico: "1.0",
+      factorServicios: "1.0",
+    })
+    setComparablesSel([])
+    setFactoresComparables({})
+    setMetodoCalculo("SIMPLE")
+    setDatosGenerales({ solicitante: "", propietario: "", observaciones: "" })
+    limpiarBorrador()
   }
 
   // ───────────── Derived ─────────────
@@ -336,8 +431,17 @@ export default function CrearAvaluoPage() {
   const valorUnitarioConstruccion = useMemo(() => {
     if (!construccion.categoria || !construccion.estado) return null
     if (construccion.estado === "DEMOLICION") return 0
+    // Config real de la DB (si cargó): punto medio del rango, igual que el servidor
+    if (configAvaluo) {
+      const tabla = configAvaluo.valoresReposicion as unknown as Record<
+        string,
+        Record<string, { min?: number; max?: number }>
+      >
+      const celda = tabla[construccion.categoria]?.[construccion.estado]
+      if (celda?.min != null && celda?.max != null) return (celda.min + celda.max) / 2
+    }
     return valorSugerido(construccion.categoria as CategoriaConstructiva, construccion.estado as EstadoConservacion)
-  }, [construccion.categoria, construccion.estado])
+  }, [construccion.categoria, construccion.estado, configAvaluo])
 
   const valorConstruccion = useMemo(() => {
     if (!tieneConstruccion) return 0
@@ -358,17 +462,63 @@ export default function CrearAvaluoPage() {
     return suma / comparablesValidos.length
   }, [comparablesValidos])
 
+  /** Claves de factores por comparable (mismo orden que FACTOR_CONFIG_KEY) */
+  const FACTORES_COMPARABLE_KEYS = Object.keys(FACTOR_CONFIG_KEY)
+
+  /** Vh homologado por comparable: PU ÷ producto de sus factores (clamp a rangos de config) */
+  const vhComparables = useMemo(
+    () =>
+      comparablesValidos.map((c) => {
+        let producto = 1
+        for (const key of FACTORES_COMPARABLE_KEYS) {
+          const cfgKey = FACTOR_CONFIG_KEY[key]
+          const { min, max } = HOMOLOGACION_CONFIG.factores[cfgKey]
+          const raw = parseFloat(factoresComparables[c.id]?.[key] ?? "1")
+          const v = Number.isFinite(raw) ? Math.min(max, Math.max(min, raw)) : 1
+          producto *= v
+        }
+        const pu = c.precioM2 ?? 0
+        return { id: c.id, nombre: c.nombre, pu, vh: producto > 0 ? pu / producto : null }
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [comparablesValidos, factoresComparables],
+  )
+
+  const promedioHomogeneoComparables = useMemo(() => {
+    const conVh = vhComparables.filter((v) => v.vh != null)
+    if (conVh.length === 0) return null
+    return conVh.reduce((acc, v) => acc + (v.vh as number), 0) / conVh.length
+  }, [vhComparables])
+
+  /**
+   * Método EFECTIVO del terreno: para avalúos de ALQUILER los comparables son
+   * rentas mensuales y NO valoran el terreno (el servidor los excluye), por lo
+   * que el terreno se valora SIEMPRE con el valor unitario manual.
+   */
+  const metodoTerrenoEfectivo: MetodoCalculoTerreno =
+    selectedOperation === "ALQUILER" ? "MANUAL" : metodoCalculo
+
   const valorUnitarioTerreno = useMemo(() => {
+    const manual = parseFloat(terreno.valorUnitarioManual) || 0
     if (comparablesValidos.length === 0) {
       // Sin comparables válidos: usar valor manual (un comparable sin precio/m²
       // válido NO debe arrastrar el promedio a 0)
-      const v = parseFloat(terreno.valorUnitarioManual) || 0
-      return v
+      return manual
     }
-    // Con comparables válidos: método elegido × factor sujeto
-    const prom = promedioSimpleComparables
-    return prom * factorTotal
-  }, [comparablesValidos, promedioSimpleComparables, factorTotal, terreno.valorUnitarioManual])
+    // El preview SIEMPRE refleja el método efectivo = lo que guardará el servidor
+    if (metodoTerrenoEfectivo === "MANUAL") return manual
+    if (metodoTerrenoEfectivo === "HOMOLOGEO" && promedioHomogeneoComparables != null) {
+      return promedioHomogeneoComparables * factorTotal
+    }
+    return promedioSimpleComparables * factorTotal
+  }, [
+    comparablesValidos.length,
+    terreno.valorUnitarioManual,
+    metodoTerrenoEfectivo,
+    promedioHomogeneoComparables,
+    promedioSimpleComparables,
+    factorTotal,
+  ])
 
   const valorTerreno = useMemo(() => {
     const sup = parseFloat(terreno.superficieUtil) || 0
@@ -378,33 +528,36 @@ export default function CrearAvaluoPage() {
   const valorComercial = useMemo(() => valorTerreno + valorConstruccion, [valorTerreno, valorConstruccion])
 
   const valorSegunTipo = useMemo(() => {
+    // Porcentajes REALES de la config de la DB (preview = servidor)
+    const dvr = configAvaluo?.descuentoVentaRapida ?? 0.15
+    const dcc = configAvaluo?.descuentoCapitalComercial ?? 0.1
+    const alq = configAvaluo?.alquilerMensual ?? 0.008
     switch (selectedTipoAvaluo) {
       case "VENTA_RAPIDA":
-        return valorComercial * 0.85
+        return valorComercial * (1 - dvr)
       case "CAPITAL_COMERCIAL":
-        return valorComercial * 0.9
+        return valorComercial * (1 - dcc)
       case "ALQUILER":
-        return valorComercial * 0.008
+        return valorComercial * alq
       default:
         return valorComercial
     }
-  }, [valorComercial, selectedTipoAvaluo])
+  }, [valorComercial, selectedTipoAvaluo, configAvaluo])
 
   // ───────────── Validators por paso ─────────────
 
   const canProceed = (step: number): boolean => {
     switch (step) {
-      case 1: return selectedCategory !== null
-      case 2: return selectedOperation !== null && selectedTipoAvaluo !== null
-      case 3: return ubicacion.lat != null && ubicacion.lng != null
-      case 4: return parseFloat(terreno.superficieUtil) > 0
+      case 1: return selectedCategory !== null && selectedOperation !== null && selectedTipoAvaluo !== null
+      case 2: return ubicacion.lat != null && ubicacion.lng != null
+      case 3: return parseFloat(terreno.superficieUtil) > 0
+      case 4: return true
       case 5: return true
-      case 6: return true
-      case 7: return !tieneConstruccion || (!!construccion.categoria && !!construccion.estado && !!construccion.anoConstruccion && !!construccion.superficieM2)
-      case 8: return true
-      case 9: return true // Comparables opcionales (si no hay, se usa valor manual)
+      case 6: return !tieneConstruccion || (!!construccion.categoria && !!construccion.estado && !!construccion.anoConstruccion && !!construccion.superficieM2)
+      case 7: return true
+      case 8: return true // Comparables opcionales (si no hay, se usa valor manual)
+      case 9: return true
       case 10: return true
-      case 11: return true
       default: return false
     }
   }
@@ -416,13 +569,24 @@ export default function CrearAvaluoPage() {
       toast.error("Faltan datos básicos")
       return
     }
-    if (!ubicacion.lat || !ubicacion.lng) {
-      toast.error("Definí la ubicación en el mapa (paso 3)")
+    if (ubicacion.lat == null || ubicacion.lng == null) {
+      toast.error("Definí la ubicación en el mapa (paso 2)")
       return
     }
     const supUtil = parseFloat(terreno.superficieUtil) || 0
     if (supUtil <= 0) {
-      toast.error("Definí la superficie del terreno (paso 4)")
+      toast.error("Definí la superficie del terreno (paso 3)")
+      return
+    }
+    const valorManual = parseFloat(terreno.valorUnitarioManual) || 0
+    // El método MANUAL exige valor cargado (con o sin comparables: si elegiste
+    // comparables y pasaste a MANUAL, el campo manual es el que se guarda)
+    if (metodoCalculo === "MANUAL" && valorManual <= 0) {
+      toast.error("El método MANUAL necesita un valor unitario manual mayor a 0 (paso 3)")
+      return
+    }
+    if (comparablesSel.length === 0 && valorManual <= 0) {
+      toast.error("Sin comparables necesitás un valor unitario manual mayor a 0 (paso 3) para valorar el terreno")
       return
     }
 
@@ -443,10 +607,15 @@ export default function CrearAvaluoPage() {
             }]
           : []
 
+      // ALQUILER: las rentas no valoran el terreno → MANUAL. Sin comparables: MANUAL.
       const metodo: MetodoCalculoTerreno =
-        comparablesSel.length === 0 ? "MANUAL" : metodoCalculo
+        selectedOperation === "ALQUILER" || comparablesSel.length === 0
+          ? "MANUAL"
+          : metodoCalculo
 
-      const valorManual = parseFloat(terreno.valorUnitarioManual) || 0
+      // Los comparables de ALQUILER se guardan como alquileres (rentas mensuales);
+      // solo los de VENTA/ANTICRETICO alimentan el valor del terreno.
+      const tipoComparable: "VENTA" | "ALQUILER" = selectedOperation === "ALQUILER" ? "ALQUILER" : "VENTA"
 
       const input = {
         categoria: selectedCategory,
@@ -460,7 +629,7 @@ export default function CrearAvaluoPage() {
           superficieM2: supUtil,
           superficieUtil: supUtil,
           superficieConstruida: parseFloat(terreno.superficieConstruida) || null,
-          valorUnitario: valorManual || valorUnitarioTerreno,
+          valorUnitario: metodo === "MANUAL" ? valorManual : valorUnitarioTerreno,
           frente: parseFloat(terreno.frente) || null,
           fondo: parseFloat(terreno.fondo) || null,
           formaLote: terreno.formaLote || null,
@@ -489,16 +658,32 @@ export default function CrearAvaluoPage() {
           factorMorfologico: parseFloat(factores.factorMorfologico) || 1,
           factorServicios: parseFloat(factores.factorServicios) || 1,
         },
-        comparables: comparablesSel.map((c) => ({
-          direccion: c.direccion || c.nombre,
-          precioOferta: c.precioUsd ?? 0,
-          precioM2: c.precioM2 ?? 0,
-          superficie: c.superficieUtil ?? c.superficieConstruida ?? 0,
-          tipo: "VENTA" as const,
-          lat: c.lat,
-          lng: c.lng,
-          distancia: c.distanciaMetros,
-        })),
+        comparables: comparablesSel.map((c) => {
+          const fc = factoresComparables[c.id]
+          const num = (k: string) => {
+            // Idéntico al preview: clamp al rango del factor (inválidos → 1)
+            const raw = parseFloat(fc?.[k] ?? "1")
+            if (!Number.isFinite(raw)) return 1
+            const { min, max } = HOMOLOGACION_CONFIG.factores[FACTOR_CONFIG_KEY[k]]
+            return Math.min(max, Math.max(min, raw))
+          }
+          return {
+            direccion: c.direccion || c.nombre,
+            precioOferta: c.precioUsd ?? 0,
+            precioM2: c.precioM2 ?? 0,
+            superficie: c.superficieUtil ?? c.superficieConstruida ?? 0,
+            tipo: tipoComparable,
+            lat: c.lat,
+            lng: c.lng,
+            distancia: c.distanciaMetros,
+            factorUbicacion: num("factorUbicacion"),
+            factorVia: num("factorVia"),
+            factorFrente: num("factorFrente"),
+            factorEsquina: num("factorEsquina"),
+            factorMorfologico: num("factorMorfologico"),
+            factorServicios: num("factorServicios"),
+          }
+        }),
         metodoCalculoTerreno: metodo,
         solicitante: datosGenerales.solicitante || null,
         propietario: datosGenerales.propietario || null,
@@ -570,70 +755,73 @@ export default function CrearAvaluoPage() {
     switch (currentStep) {
       case 1:
         return (
-          <div className="max-w-4xl mx-auto">
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {categories.map((cat) => {
-                const Icon = cat.icon
-                const active = selectedCategory === cat.value
-                return (
-                  <button
-                    key={cat.value}
-                    onClick={() => setSelectedCategory(cat.value)}
-                    className={`p-6 rounded-xl border-2 text-left transition-all ${
-                      active
-                        ? "border-primary bg-primary/10"
-                        : "border-slate-800 bg-slate-900/50 hover:border-slate-700"
-                    }`}
-                  >
-                    <Icon className={`w-8 h-8 mb-3 ${active ? "text-primary" : "text-slate-400"}`} />
-                    <h3 className="text-white font-semibold mb-1">{cat.label}</h3>
-                    <p className="text-xs text-slate-500">{cat.description}</p>
-                  </button>
-                )
-              })}
-            </div>
-          </div>
-        )
-
-      case 2:
-        return (
           <div className="max-w-4xl mx-auto space-y-6">
+            {/* CATEGORÍA */}
+            <div>
+              <h3 className="text-lg font-semibold text-white mb-3">Categoría</h3>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3">
+                {categories.map((cat) => {
+                  const Icon = cat.icon
+                  const active = selectedCategory === cat.value
+                  return (
+                    <button
+                      key={cat.value}
+                      onClick={() => setSelectedCategory(cat.value)}
+                      className={`p-3 sm:p-4 rounded-xl border-2 text-left transition-all ${
+                        active
+                          ? "border-primary bg-primary/10"
+                          : "border-slate-800 bg-slate-900/50 hover:border-slate-700"
+                      }`}
+                    >
+                      <Icon className={`w-5 h-5 sm:w-6 sm:h-6 mb-2 ${active ? "text-primary" : "text-slate-400"}`} />
+                      <h3 className="text-white font-semibold text-sm mb-0.5">{cat.label}</h3>
+                      <p className="text-[10px] text-slate-500 leading-tight">{cat.description}</p>
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+
+            {/* OPERACIÓN */}
             <div>
               <h3 className="text-lg font-semibold text-white mb-3">Operación</h3>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-3 gap-2.5 sm:gap-3">
                 {operations.map((op) => {
                   const active = selectedOperation === op.value
                   return (
                     <button
                       key={op.value}
                       onClick={() => setSelectedOperation(op.value)}
-                      className={`p-4 rounded-xl border-2 text-left transition-all ${
+                      className={`p-3 sm:p-4 rounded-xl border-2 text-left transition-all ${
                         active ? "border-primary bg-primary/10" : "border-slate-800 bg-slate-900/50 hover:border-slate-700"
                       }`}
                     >
-                      <h4 className="text-white font-semibold mb-1">{op.label}</h4>
-                      <p className="text-xs text-slate-500">{op.description}</p>
+                      <h4 className="text-white font-semibold text-sm mb-0.5">{op.label}</h4>
+                      <p className="text-[10px] text-slate-500 leading-tight">{op.description}</p>
                     </button>
                   )
                 })}
               </div>
             </div>
 
+            {/* TIPO DE AVALÚO */}
             <div>
               <h3 className="text-lg font-semibold text-white mb-3">Tipo de avalúo</h3>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3">
                 {tiposAvaluo.map((t) => {
                   const active = selectedTipoAvaluo === t.value
                   return (
                     <button
                       key={t.value}
                       onClick={() => setSelectedTipoAvaluo(t.value)}
-                      className={`p-4 rounded-xl border-2 text-left transition-all ${
+                      className={`p-3 sm:p-4 rounded-xl border-2 text-left transition-all ${
                         active ? "border-primary bg-primary/10" : "border-slate-800 bg-slate-900/50 hover:border-slate-700"
                       }`}
                     >
-                      <h4 className="text-white font-semibold mb-1">{t.label}</h4>
-                      <p className="text-xs text-slate-400">{t.descuento}</p>
+                      <h4 className="text-white font-semibold text-sm mb-0.5">{t.label}</h4>
+                      <p className="text-[10px] text-slate-400 leading-tight">
+                        {descuentoTipoAvaluo(t.value, configAvaluo)}
+                      </p>
                     </button>
                   )
                 })}
@@ -642,7 +830,7 @@ export default function CrearAvaluoPage() {
           </div>
         )
 
-      case 3:
+      case 2:
         return (
           <div className="max-w-4xl mx-auto">
             <MapaUbicacion
@@ -655,7 +843,7 @@ export default function CrearAvaluoPage() {
           </div>
         )
 
-      case 4:
+      case 3:
         return (
           <div className="max-w-4xl mx-auto">
             <Card className="border-2 border-slate-800 bg-slate-900/50">
@@ -795,7 +983,7 @@ export default function CrearAvaluoPage() {
           </div>
         )
 
-      case 5:
+      case 4:
         return (
           <div className="max-w-4xl mx-auto space-y-4">
             <Card className="border-2 border-slate-800 bg-slate-900/50">
@@ -904,7 +1092,7 @@ export default function CrearAvaluoPage() {
           </div>
         )
 
-      case 6:
+      case 5:
         return (
           <div className="max-w-4xl mx-auto space-y-4">
             <DocumentosWizard documentos={documentos} onChange={setDocumentos} />
@@ -949,7 +1137,7 @@ export default function CrearAvaluoPage() {
           </div>
         )
 
-      case 7:
+      case 6:
         return (
           <div className="max-w-4xl mx-auto space-y-4">
             <TablaReposicion
@@ -1081,7 +1269,7 @@ export default function CrearAvaluoPage() {
           </div>
         )
 
-      case 8:
+      case 7:
         return (
           <div className="max-w-4xl mx-auto">
             <Card className="border-2 border-slate-800 bg-slate-900/50">
@@ -1142,15 +1330,73 @@ export default function CrearAvaluoPage() {
           </div>
         )
 
-      case 9:
+      case 8:
         return (
           <div className="max-w-5xl mx-auto space-y-4">
             <ComparablesMapa
               sujetoLat={ubicacion.lat}
               sujetoLng={ubicacion.lng}
+              categoria={selectedCategory}
+              operacion={selectedOperation}
               seleccionados={comparablesSel}
               onSeleccionChange={setComparablesSel}
             />
+
+            {comparablesSel.length > 0 && (
+              <Card className="border-2 border-slate-800 bg-slate-900/50">
+                <div className="p-4 sm:p-6 space-y-3">
+                  <div>
+                    <h4 className="text-sm font-semibold text-white">Factores de homologación por comparable</h4>
+                    <p className="text-xs text-slate-400 mt-0.5">
+                      Ajustá los factores según las condiciones reales de cada comparable (avenida, esquina,
+                      servicios…). Todos precargados en 1 = sin ajuste respecto a tu inmueble.
+                    </p>
+                  </div>
+                  <div className="space-y-3 max-h-96 overflow-y-auto pr-1">
+                    {comparablesSel.map((c) => {
+                      const vh = vhComparables.find((v) => v.id === c.id)
+                      return (
+                        <div key={c.id} className="bg-slate-800/40 rounded-lg p-3 space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-sm font-medium text-white truncate">{c.nombre}</p>
+                            <span className="text-xs text-slate-400 shrink-0">
+                              PU ${c.precioM2?.toFixed(2)} → Vh{" "}
+                              <span className="text-cyan-300 font-semibold">
+                                ${vh?.vh != null ? vh.vh.toFixed(2) : "—"}/m²
+                              </span>
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
+                            {FACTORES_LABELS.map((f) => {
+                              const { min, max } = HOMOLOGACION_CONFIG.factores[FACTOR_CONFIG_KEY[f.key]]
+                              return (
+                                <div key={f.key} className="space-y-0.5">
+                                  <Label className="text-[10px] text-slate-500">{f.label.split(" - ")[1]}</Label>
+                                  <input
+                                    type="number"
+                                    step="0.05"
+                                    min={min}
+                                    max={max}
+                                    value={factoresComparables[c.id]?.[f.key] ?? "1"}
+                                    onChange={(e) =>
+                                      setFactoresComparables((prev) => ({
+                                        ...prev,
+                                        [c.id]: { ...prev[c.id], [f.key]: e.target.value },
+                                      }))
+                                    }
+                                    className="w-full h-8 px-1.5 bg-slate-900 border border-slate-700 rounded text-xs text-white focus:border-cyan-500 focus:outline-none"
+                                  />
+                                </div>
+                              )
+                            })}
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+              </Card>
+            )}
 
             {comparablesSel.length === 0 ? (
               <Card className="border-2 border-blue-500/30 bg-blue-500/5">
@@ -1159,7 +1405,7 @@ export default function CrearAvaluoPage() {
                     Sin comparables seleccionados
                   </h4>
                   <p className="text-xs text-blue-200">
-                    Se usará el valor unitario manual del paso 4 ({terreno.valorUnitarioManual || "—"} USD/m²).
+                    Se usará el valor unitario manual del paso 3 ({terreno.valorUnitarioManual || "—"} USD/m²).
                     Agregá comparables si querés un cálculo automático basado en el mercado.
                   </p>
                 </div>
@@ -1169,7 +1415,7 @@ export default function CrearAvaluoPage() {
                 <div className="p-4 sm:p-6 space-y-3">
                   <h4 className="text-sm font-semibold text-white">Resumen del cálculo</h4>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                     <div className="bg-slate-800/50 rounded-lg p-3">
                       <p className="text-xs text-slate-500">Comparables</p>
                       <p className="text-lg font-semibold text-white">{comparablesSel.length}</p>
@@ -1178,6 +1424,13 @@ export default function CrearAvaluoPage() {
                       <p className="text-xs text-slate-500">PU promedio simple</p>
                       <p className="text-lg font-semibold text-white">
                         ${promedioSimpleComparables.toFixed(2)}
+                        <span className="text-xs text-slate-500">/m²</span>
+                      </p>
+                    </div>
+                    <div className="bg-slate-800/50 rounded-lg p-3">
+                      <p className="text-xs text-slate-500">PU promedio homogéneo</p>
+                      <p className="text-lg font-semibold text-white">
+                        ${promedioHomogeneoComparables != null ? promedioHomogeneoComparables.toFixed(2) : "—"}
                         <span className="text-xs text-slate-500">/m²</span>
                       </p>
                     </div>
@@ -1190,29 +1443,51 @@ export default function CrearAvaluoPage() {
                     </div>
                   </div>
 
+                  {selectedOperation === "ALQUILER" && (
+                    <p className="text-xs text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded p-2">
+                      Avalúo de ALQUILER: los comparables de renta documentan la renta del inmueble,
+                      pero el TERRENO se valora con el valor unitario manual (paso 3).
+                    </p>
+                  )}
+
                   <div className="bg-slate-800/30 rounded-lg p-3 text-xs text-slate-400">
-                    Promedio simple × factor sujeto ({factorTotal.toFixed(4)}) = {valorUnitarioTerreno.toFixed(2)} USD/m²
+                    {metodoTerrenoEfectivo === "MANUAL"
+                      ? `Valor manual ${terreno.valorUnitarioManual || "—"} USD/m² (el terreno se valora manualmente)`
+                      : metodoTerrenoEfectivo === "HOMOLOGEO"
+                        ? `Promedio homogéneo ${(promedioHomogeneoComparables ?? 0).toFixed(2)} × factor sujeto (${factorTotal.toFixed(4)}) = ${valorUnitarioTerreno.toFixed(2)} USD/m²`
+                        : `Promedio simple ${promedioSimpleComparables.toFixed(2)} × factor sujeto (${factorTotal.toFixed(4)}) = ${valorUnitarioTerreno.toFixed(2)} USD/m²`}
                     <br />
                     Superficie útil {terreno.superficieUtil || 0} m² × {valorUnitarioTerreno.toFixed(2)} = ${valorTerreno.toLocaleString()}
                   </div>
 
                   <div>
                     <Label className="text-xs text-slate-400">Método de cálculo a utilizar</Label>
-                    <div className="flex gap-2 mt-2">
+                    <div className="flex gap-2 mt-2 flex-wrap">
                       <button
                         type="button"
                         onClick={() => setMetodoCalculo("SIMPLE")}
-                        className={`px-3 py-2 rounded text-xs font-medium ${
-                          metodoCalculo === "SIMPLE" ? "bg-primary text-white" : "bg-slate-800 text-slate-300"
+                        disabled={selectedOperation === "ALQUILER"}
+                        className={`px-3 py-2 rounded text-xs font-medium disabled:opacity-40 disabled:cursor-not-allowed ${
+                          metodoTerrenoEfectivo === "SIMPLE" ? "bg-primary text-white" : "bg-slate-800 text-slate-300"
                         }`}
                       >
                         Promedio simple
                       </button>
                       <button
                         type="button"
+                        onClick={() => setMetodoCalculo("HOMOLOGEO")}
+                        disabled={selectedOperation === "ALQUILER"}
+                        className={`px-3 py-2 rounded text-xs font-medium disabled:opacity-40 disabled:cursor-not-allowed ${
+                          metodoTerrenoEfectivo === "HOMOLOGEO" ? "bg-primary text-white" : "bg-slate-800 text-slate-300"
+                        }`}
+                      >
+                        Promedio homogéneo
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => setMetodoCalculo("MANUAL")}
                         className={`px-3 py-2 rounded text-xs font-medium ${
-                          metodoCalculo === "MANUAL" ? "bg-primary text-white" : "bg-slate-800 text-slate-300"
+                          metodoTerrenoEfectivo === "MANUAL" ? "bg-primary text-white" : "bg-slate-800 text-slate-300"
                         }`}
                       >
                         Manual ({terreno.valorUnitarioManual || "—"} USD/m²)
@@ -1225,7 +1500,7 @@ export default function CrearAvaluoPage() {
           </div>
         )
 
-      case 10:
+      case 9:
         return (
           <div className="max-w-4xl mx-auto">
             <Card className="border-2 border-slate-800 bg-slate-900/50">
@@ -1249,7 +1524,7 @@ export default function CrearAvaluoPage() {
           </div>
         )
 
-      case 11:
+      case 10:
         return (
           <div className="max-w-4xl mx-auto space-y-4">
             <Card className="border-2 border-slate-800 bg-slate-900/50">
@@ -1354,41 +1629,13 @@ export default function CrearAvaluoPage() {
           </p>
         </div>
 
-        {/* STEPPER */}
-        <div className="mb-6 sm:mb-8 overflow-x-auto">
-          <div className="flex items-center gap-1 sm:gap-2 min-w-max pb-2">
-            {steps.map((step, idx) => (
-              <div key={step.id} className="flex items-center">
-                <button
-                  onClick={() => {
-                    if (step.id < currentStep) setCurrentStep(step.id)
-                  }}
-                  disabled={step.id > currentStep}
-                  className={`flex items-center gap-2 px-2 sm:px-3 py-1.5 rounded text-xs sm:text-sm transition-colors ${
-                    currentStep === step.id
-                      ? "bg-primary text-white"
-                      : step.id < currentStep
-                      ? "bg-slate-800 text-slate-300 hover:bg-slate-700 cursor-pointer"
-                      : "bg-slate-900 text-slate-600"
-                  }`}
-                >
-                  <span className={`w-5 h-5 sm:w-6 sm:h-6 rounded-full flex items-center justify-center text-[10px] sm:text-xs font-bold ${
-                    currentStep === step.id
-                      ? "bg-white text-primary"
-                      : step.id < currentStep
-                      ? "bg-emerald-500 text-white"
-                      : "bg-slate-800 text-slate-600"
-                  }`}>
-                    {step.id < currentStep ? <Check className="w-3 h-3" /> : step.id}
-                  </span>
-                  <span className="hidden sm:inline">{step.name}</span>
-                </button>
-                {idx < steps.length - 1 && (
-                  <ChevronRight className="w-3 h-3 sm:w-4 sm:h-4 text-slate-700 mx-0.5" />
-                )}
-              </div>
-            ))}
-          </div>
+        {/* STEPPER HORIZONTAL */}
+        <div className="mb-6 sm:mb-8">
+          <StepperHorizontal
+            steps={steps}
+            currentStep={currentStep}
+            onStepClick={(id) => setCurrentStep(id)}
+          />
         </div>
 
         {/* CONTENIDO DEL PASO */}
@@ -1421,38 +1668,38 @@ export default function CrearAvaluoPage() {
         </div>
       </div>
 
-      {/* MODAL DE ÉXITO */}
+      {/* MODAL DE ÉXITO (compacto: sin scroll vertical ni horizontal) */}
       <Dialog open={showSuccessModal} onOpenChange={setShowSuccessModal}>
-        <DialogContent>
+        <DialogContent className="max-w-md gap-3 p-5 sm:p-6">
           <DialogHeader>
-            <div className="w-16 h-16 bg-emerald-500/10 rounded-full flex items-center justify-center mx-auto mb-3">
-              <Check className="w-8 h-8 text-emerald-400" />
+            <div className="w-12 h-12 bg-emerald-500/10 rounded-full flex items-center justify-center mx-auto">
+              <Check className="w-6 h-6 text-emerald-400" />
             </div>
-            <DialogTitle className="text-center text-2xl">¡Avalúo creado!</DialogTitle>
+            <DialogTitle className="text-center text-xl mt-2">¡Avalúo creado!</DialogTitle>
           </DialogHeader>
-          <div className="text-center space-y-2 py-4">
-            <p className="text-sm text-slate-400">El código del avalúo es</p>
-            <p className="text-2xl font-bold text-white">{createdCodigo}</p>
-            <p className="text-xs text-slate-500 mt-2">
-              Podés descargar el informe PDF profesional desde el detalle del avalúo.
-            </p>
+          <div className="text-center">
+            <p className="text-xs text-slate-400">El código del avalúo es</p>
+            <p className="text-xl font-bold text-white">{createdCodigo}</p>
           </div>
-          <DialogFooter className="flex flex-col sm:flex-row gap-2">
-            <Button
-              variant="outline"
-              onClick={() => setShowSuccessModal(false)}
-              className="border-slate-700 text-white hover:bg-slate-800 w-full sm:w-auto"
-            >
-              Crear otro
-            </Button>
+          <div className="grid grid-cols-2 gap-2">
             <Button
               onClick={() => {
                 setShowSuccessModal(false)
                 if (createdId) router.push(`/dashboard/avaluos/${createdId}`)
               }}
-              className="bg-primary hover:bg-primary/90 w-full sm:w-auto"
+              className="bg-primary hover:bg-primary/90 col-span-2 text-xs sm:text-sm"
             >
               Ver detalle
+            </Button>
+            <Button
+              variant="outline"
+              onClick={() => {
+                setShowSuccessModal(false)
+                resetWizard()
+              }}
+              className="border-slate-700 text-white hover:bg-slate-800 text-xs sm:text-sm"
+            >
+              Crear otro
             </Button>
             <Button
               onClick={() => {
@@ -1460,11 +1707,11 @@ export default function CrearAvaluoPage() {
                 router.push("/dashboard/avaluos")
               }}
               variant="ghost"
-              className="w-full sm:w-auto"
+              className="text-slate-400 hover:text-white text-xs sm:text-sm"
             >
               Ir al listado
             </Button>
-          </DialogFooter>
+          </div>
         </DialogContent>
       </Dialog>
     </div>

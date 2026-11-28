@@ -7,7 +7,7 @@
 "use server"
 
 import { auth } from "@/shared/auth/nextauth"
-import { ROLES_CONFIG } from "@/config/roles"
+import { tienePermisoEfectivo } from "@/shared/security/permisos-efectivos"
 import { mensajeError } from '@/shared/utils/errores'
 import {
   listarArchivosScraper,
@@ -27,7 +27,7 @@ export async function listarArchivosScraperAction(): Promise<{
     if (!session?.user) {
       return { success: false, error: "No autenticado" }
     }
-    if (!ROLES_CONFIG.tienePermiso(session.user.role, "configuracion.manage")) {
+    if (!tienePermisoEfectivo(session.user, "configuracion.manage")) {
       return { success: false, error: "No autorizado. Solo administradores pueden importar JSON." }
     }
 
@@ -50,7 +50,7 @@ export async function leerJsonScraperAction(rutaRelativa: string): Promise<{
     if (!session?.user) {
       return { success: false, error: "No autenticado" }
     }
-    if (!ROLES_CONFIG.tienePermiso(session.user.role, "configuracion.manage")) {
+    if (!tienePermisoEfectivo(session.user, "configuracion.manage")) {
       return { success: false, error: "No autorizado. Solo administradores pueden importar JSON." }
     }
     if (typeof rutaRelativa !== "string" || rutaRelativa.length === 0) {

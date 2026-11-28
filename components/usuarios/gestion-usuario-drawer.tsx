@@ -390,6 +390,12 @@ export function GestionUsuarioDrawer({
                   })}
                 </div>
 
+                {/* Nota informativa sobre toggles con efectos especiales */}
+                <p className="text-[10px] text-muted-foreground mb-2">
+                  Documentos controla subir/eliminar archivos. Reportes y Configuración además tienen
+                  permisos especiales (generar/exportar, gestionar) que solo la matriz de roles concede.
+                </p>
+
                 {/* Filas de módulos */}
                 {MODULOS_PERMISOS.map((mod) => {
                   const ModIcon = ICONOS_MODULOS[mod.icon] || FileText

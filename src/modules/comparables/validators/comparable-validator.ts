@@ -8,6 +8,7 @@
  */
 
 import { z } from 'zod'
+import { ProductCategoryEnum, OperationType } from '@prisma/client'
 import { HOMOLOGACION_CONFIG } from '@/config/homologacion'
 
 /** Número positivo (requerido) */
@@ -93,6 +94,10 @@ export const buscarComparablesValidator = z.object({
   lat: z.number().min(-90, 'Latitud inválida').max(90, 'Latitud inválida'),
   lng: z.number().min(-180, 'Longitud inválida').max(180, 'Longitud inválida'),
   radioMetros: z.number().int().positive().max(10000).default(1000),
+  /** Filtra por la categoría del inmueble a avaluar (ej. CASA): evita mezclar tipos no comparables */
+  categoria: z.nativeEnum(ProductCategoryEnum).nullish(),
+  /** Filtra por la operación elegida en el paso 2 (ej. VENTA) */
+  operacion: z.nativeEnum(OperationType).nullish(),
 })
 
 export type ComparableInput = z.infer<typeof comparableValidator>

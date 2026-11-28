@@ -1,7 +1,13 @@
 /**
  * Configuración de Módulos y Permisos Granulares por Usuario
  * Define los módulos del sistema, acciones CRUD disponibles y defaults por rol.
+ *
+ * FUENTE ÚNICA: los defaults por rol NO están escritos a mano — se DERIVAN de
+ * la matriz RBAC (roles.ts). Editar la matriz actualiza también los toggles
+ * del panel de usuarios; ya no hay dos listas que mantener sincronizadas.
  */
+
+import { ROLES_CONFIG } from "./roles"
 
 /** Acciones CRUD estándar */
 export type AccionCRUD = "read" | "create" | "edit" | "delete"
@@ -82,62 +88,49 @@ export const ACCIONES_LABELS: { key: AccionCRUD; label: string; icon: string }[]
 ]
 
 /**
- * Permisos por defecto según el rol del usuario.
- * Se asignan automáticamente al crear un usuario nuevo.
- * El ADMIN puede luego personalizarlos individualmente.
+ * Permisos CRUD por defecto de un rol, DERIVADOS de la matriz RBAC.
+ * Mapeo: 'X.read'→read, 'X.create'→create, 'X.update'→edit, 'X.delete'→delete.
  */
-export const PERMISOS_DEFAULT: Record<string, PermisosUsuario> = {
-  ADMIN: {
-    avaluos: { read: true, create: true, edit: true, delete: true },
-    inmuebles: { read: true, create: true, edit: true, delete: true },
-    usuarios: { read: true, create: true, edit: true, delete: true },
-    documentos: { read: true, create: true, edit: true, delete: true },
-    reportes: { read: true, create: true, edit: true, delete: true },
-    configuracion: { read: true, create: true, edit: true, delete: true },
-    auditoria: { read: true, create: true, edit: true, delete: true },
-  },
-  ARQUITECTO: {
-    avaluos: { read: true, create: true, edit: true, delete: false },
-    inmuebles: { read: true, create: true, edit: true, delete: false },
-    usuarios: { read: false, create: false, edit: false, delete: false },
-    documentos: { read: true, create: true, edit: true, delete: false },
-    reportes: { read: true, create: true, edit: false, delete: false },
-    configuracion: { read: true, create: false, edit: false, delete: false },
-    auditoria: { read: false, create: false, edit: false, delete: false },
-  },
-  INGENIERO_CIVIL: {
-    avaluos: { read: true, create: true, edit: true, delete: false },
-    inmuebles: { read: true, create: true, edit: true, delete: false },
-    usuarios: { read: false, create: false, edit: false, delete: false },
-    documentos: { read: true, create: true, edit: true, delete: false },
-    reportes: { read: true, create: true, edit: false, delete: false },
-    configuracion: { read: true, create: false, edit: false, delete: false },
-    auditoria: { read: false, create: false, edit: false, delete: false },
-  },
-  VALUADOR: {
-    avaluos: { read: true, create: true, edit: true, delete: false },
-    inmuebles: { read: true, create: false, edit: false, delete: false },
-    usuarios: { read: false, create: false, edit: false, delete: false },
-    documentos: { read: true, create: true, edit: true, delete: false },
-    reportes: { read: true, create: false, edit: false, delete: false },
-    configuracion: { read: true, create: false, edit: false, delete: false },
-    auditoria: { read: false, create: false, edit: false, delete: false },
-  },
+function permisosDesdeMatriz(role: string): PermisosUsuario {
+  const result: PermisosUsuario = {}
+  for (const mod of MODULOS_PERMISOS) {
+    result[mod.key] = {
+      read: ROLES_CONFIG.tienePermiso(role, `${mod.key}.read`),
+      create: ROLES_CONFIG.tienePermiso(role, `${mod.key}.create`),
+      edit: ROLES_CONFIG.tienePermiso(role, `${mod.key}.update`),
+      delete: ROLES_CONFIG.tienePermiso(role, `${mod.key}.delete`),
+    }
+  }
+  return result
 }
 
 /**
+ * Permisos por defecto según el rol del usuario (derivados de la matriz RBAC).
+ * Se asignan automáticamente al crear un usuario nuevo.
+ * El ADMIN puede luego personalizarlos individualmente.
+ */
+export const PERMISOS_DEFAULT: Record<string, PermisosUsuario> = Object.fromEntries(
+  Object.keys(ROLES_CONFIG.roles).map((role) => [role, permisosDesdeMatriz(role)]),
+)
+
+/**
  * Obtiene los permisos efectivos de un usuario.
- * Si tiene permisos individuales en DB, los usa.
- * Si no, usa los defaults del rol.
+ * Si tiene permisos individuales en DB, los usa (deciden en exclusiva por
+ * módulo presente) — PERO los módulos AUSENTES del mapa guardado (p.ej.
+ * guardado antes de que existieran documentos/auditoría) se completan con los
+ * defaults del rol. Sin backfill, al re-guardar desde el panel se persistían
+ * en false y revocaban en silencio lo que la matriz concede.
+ * Si no hay permisos en DB, usa los defaults del rol.
  */
 export function getPermisosEfectivos(
   permisosDB: PermisosUsuario | null | undefined,
   role: string,
 ): PermisosUsuario {
+  const defaults = PERMISOS_DEFAULT[role] ?? PERMISOS_DEFAULT.VALUADOR
   if (permisosDB && Object.keys(permisosDB).length > 0) {
-    return permisosDB
+    return { ...defaults, ...permisosDB }
   }
-  return PERMISOS_DEFAULT[role] ?? PERMISOS_DEFAULT.VALUADOR
+  return defaults
 }
 
 /**

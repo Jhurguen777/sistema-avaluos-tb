@@ -91,11 +91,20 @@ export const inmuebleService = {
     await inmuebleRepository.delete(id)
 
     // Borrar archivos físicos de public/uploads; se ignora el error si no existen.
-    // Solo URLs internas de uploads (evita path traversal si la BD tuviera otra cosa)
+    // Solo URLs internas de uploads Y sin path traversal (normalize + prefijo):
+    // una URL '/uploads/../../.env' en BD NO debe resolver fuera de public/uploads
+    const baseUploads = path.join(process.cwd(), 'public', 'uploads')
     for (const img of imagenes) {
       if (!img.url || !img.url.startsWith('/uploads/')) continue
+      const ruta = path.normalize(path.join(process.cwd(), 'public', img.url))
+      // Con separador final: sin él, un directorio hermano 'uploads-evil'
+      // pasaría el check ('/uploads/../uploads-evil/x' normaliza dentro)
+      if (!ruta.startsWith(baseUploads + path.sep)) {
+        console.error('URL de imagen fuera de uploads, se omite el borrado:', img.url)
+        continue
+      }
       try {
-        await unlink(path.join(process.cwd(), 'public', img.url))
+        await unlink(ruta)
       } catch (e) {
         console.error('Archivo físico de imagen no encontrado al eliminar inmueble:', e)
       }

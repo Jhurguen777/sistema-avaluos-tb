@@ -33,6 +33,7 @@ import {
   deleteInmuebleAction,
 } from "@/modules/inmuebles/actions"
 import type { InmuebleDTO } from "@/modules/inmuebles/types/inmueble.types"
+import { SelectorUbicacion } from "@/components/inmuebles/selector-ubicacion"
 
 type PropertyCategory =
   | "CASA" | "DEPARTAMENTO" | "PENTHOUSE" | "TERRENO" | "LOCAL_COMERCIAL" | "OFICINA" | "QUINTA" | "OTROS"
@@ -231,7 +232,13 @@ export default function InmueblesPage() {
       if (result.success) {
         toast.success("Inmueble eliminado correctamente")
         setIsDeleteModalOpen(false)
-        await reload()
+        // Si se eliminó el último registro de la página, retrocede una para no
+        // quedar en una página huérfana ("vacía" con datos existentes atrás)
+        if (properties.length === 1 && currentPage > 1) {
+          setCurrentPage((p) => Math.max(1, p - 1))
+        } else {
+          await reload()
+        }
       } else {
         toast.error("Error al eliminar", result.error)
       }
@@ -592,29 +599,18 @@ export default function InmueblesPage() {
               />
             </div>
 
-            <div className="space-y-2">
-              <Label htmlFor="lat">Latitud</Label>
-              <Input
-                id="lat"
-                type="number"
-                step="any"
-                value={formData.lat}
-                onChange={(e) => setFormData({ ...formData, lat: e.target.value })}
-                className="bg-slate-800 border-slate-700 text-white"
-                placeholder="-17.7833"
-              />
-            </div>
-
-            <div className="space-y-2">
-              <Label htmlFor="lng">Longitud</Label>
-              <Input
-                id="lng"
-                type="number"
-                step="any"
-                value={formData.lng}
-                onChange={(e) => setFormData({ ...formData, lng: e.target.value })}
-                className="bg-slate-800 border-slate-700 text-white"
-                placeholder="-63.1821"
+            <div className="space-y-2 sm:col-span-2">
+              <Label>Ubicación</Label>
+              <SelectorUbicacion
+                lat={formData.lat ? parseFloat(formData.lat) : null}
+                lng={formData.lng ? parseFloat(formData.lng) : null}
+                onChange={(c) =>
+                  setFormData({
+                    ...formData,
+                    lat: c.lat != null ? String(c.lat) : "",
+                    lng: c.lng != null ? String(c.lng) : "",
+                  })
+                }
               />
             </div>
           </div>
@@ -763,27 +759,18 @@ export default function InmueblesPage() {
               />
             </div>
 
-            <div className="space-y-2">
-              <Label htmlFor="edit-lat">Latitud</Label>
-              <Input
-                id="edit-lat"
-                type="number"
-                step="any"
-                value={formData.lat}
-                onChange={(e) => setFormData({ ...formData, lat: e.target.value })}
-                className="bg-slate-800 border-slate-700 text-white"
-              />
-            </div>
-
-            <div className="space-y-2">
-              <Label htmlFor="edit-lng">Longitud</Label>
-              <Input
-                id="edit-lng"
-                type="number"
-                step="any"
-                value={formData.lng}
-                onChange={(e) => setFormData({ ...formData, lng: e.target.value })}
-                className="bg-slate-800 border-slate-700 text-white"
+            <div className="space-y-2 sm:col-span-2">
+              <Label>Ubicación</Label>
+              <SelectorUbicacion
+                lat={formData.lat ? parseFloat(formData.lat) : null}
+                lng={formData.lng ? parseFloat(formData.lng) : null}
+                onChange={(c) =>
+                  setFormData({
+                    ...formData,
+                    lat: c.lat != null ? String(c.lat) : "",
+                    lng: c.lng != null ? String(c.lng) : "",
+                  })
+                }
               />
             </div>
           </div>

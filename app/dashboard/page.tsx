@@ -1,5 +1,6 @@
 import { auth } from "@/shared/auth/nextauth"
 import { redirect } from "next/navigation"
+import { tienePermisoEfectivo } from "@/shared/security/permisos-efectivos"
 import { prisma } from "@/shared/database/prisma"
 import { toNum } from "@/shared/database/decimal"
 import { auditService } from "@/shared/security/audit-service"
@@ -18,6 +19,14 @@ export default async function DashboardPage() {
 
   if (!session) {
     redirect("/login")
+  }
+
+  // Estadísticas globales (usuarios activos, valor total de TODOS los avalúos,
+  // actividad de auditoría): solo quien tiene 'usuarios.read' efectivo (solo
+  // ADMIN en la matriz RBAC) — misma convención de guards que el resto del
+  // sistema. Sin este gate, cualquier autenticado accedía por URL.
+  if (!tienePermisoEfectivo(session.user, "usuarios.read")) {
+    redirect("/home")
   }
 
   // Estadísticas reales desde la BD
@@ -39,10 +48,12 @@ export default async function DashboardPage() {
 
   const valorTotal = toNum(valorTotalAgg._sum.valorComercial) ?? 0
 
-  // Actividad reciente (solo ADMIN)
-  const isAdmin = session.user.role === "ADMIN"
+  // Actividad reciente (audit logs): permiso específico del módulo de auditoría
+  // ('auditoria.read' = solo ADMIN en la matriz, otorgable por toggle granular),
+  // misma convención que el gate de la página
+  const puedeVerActividad = tienePermisoEfectivo(session.user, "auditoria.read")
   let actividadReciente: Awaited<ReturnType<typeof auditService.getLogs>>["logs"] = []
-  if (isAdmin) {
+  if (puedeVerActividad) {
     const auditResult = await auditService.getLogs({ take: 10 })
     actividadReciente = auditResult.logs
   }
@@ -176,8 +187,8 @@ export default async function DashboardPage() {
             </Card>
           </div>
 
-          {/* Actividad reciente del sistema (solo ADMIN) */}
-          {isAdmin && (
+          {/* Actividad reciente del sistema (auditoria.read) */}
+          {puedeVerActividad && (
             <div className="space-y-4">
               <h2 className="text-xl sm:text-2xl font-bold">Actividad Reciente</h2>
               <Card className="border-2 border-border/50">

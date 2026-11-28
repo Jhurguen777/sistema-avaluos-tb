@@ -41,6 +41,7 @@ const INTERVALO_POLLING = 1500
 const FUENTES: Array<{ id: ScraperFuente; label: string }> = [
   { id: "C21", label: "Century 21" },
   { id: "REMAX", label: "RE/MAX" },
+  { id: "ALFA", label: "ALFA" },
 ]
 
 /** Badge de estado del job */
@@ -376,7 +377,7 @@ export default function ScraperPage() {
                         </span>
                       </span>
                       <span className="text-[10px] font-mono text-slate-600 shrink-0 hidden sm:block">
-                        {fuente === "C21" ? "c21.com.bo" : "remax.bo"}
+                        {fuente === "C21" ? "c21.com.bo" : fuente === "REMAX" ? "remax.bo" : "alfa.bo"}
                       </span>
                     </label>
                   )
@@ -385,13 +386,15 @@ export default function ScraperPage() {
               <p className="text-[11px] text-muted-foreground">
                 {fuente === "C21"
                   ? "URLs reales de C21 Bolivia (venta, coordenadas por categoría). Se ejecutan en secuencia."
-                  : "URLs reales de RE/MAX Bolivia (venta, cobertura multi-ciudad). Se ejecutan en secuencia."}
+                  : fuente === "REMAX"
+                    ? "URLs reales de RE/MAX Bolivia (venta, cobertura multi-ciudad). Se ejecutan en secuencia."
+                    : "URLs reales de ALFA Bolivia (venta, filtros por departamento). Se ejecutan en secuencia."}
               </p>
             </div>
           ) : (
             <div className="space-y-1.5">
               <label className="text-xs text-slate-400">
-                URL de búsqueda de {fuente === "C21" ? "Century 21" : "RE/MAX"}
+                URL de búsqueda de {fuente === "C21" ? "Century 21" : fuente === "REMAX" ? "RE/MAX" : "ALFA"}
               </label>
               <input
                 type="url"
@@ -400,7 +403,9 @@ export default function ScraperPage() {
                 placeholder={
                   fuente === "C21"
                     ? "https://c21.com.bo/v/resultados/tipo_casa/operacion_venta/layout_mapa/coordenadas_..."
-                    : "https://remax.bo/search/casa/santa-cruz"
+                    : fuente === "REMAX"
+                      ? "https://remax.bo/search/casa/santa-cruz"
+                      : "https://alfa.bo/propiedades?tipo_operacion_id=1&tipo_inmueble_id=2&page=1"
                 }
                 disabled={ejecutando || iniciando}
                 className="h-10 w-full px-3 bg-slate-900/60 border border-slate-700 rounded-md text-sm text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-[#233C7A] disabled:opacity-60"

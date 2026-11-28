@@ -7,7 +7,7 @@
 "use server"
 
 import { auth } from '@/shared/auth/nextauth'
-import { ROLES_CONFIG } from '@/config/roles'
+import { tienePermisoEfectivo } from '@/shared/security/permisos-efectivos'
 import { reporteService } from '../services/reporte-service'
 import { listarReporteValidator, type ListarReporteInput } from '../validators/reporte-validator'
 import { mensajeError } from '@/shared/utils/errores'
@@ -20,7 +20,7 @@ export async function obtenerResumenReportesAction() {
       return { success: false as const, error: 'No autenticado' }
     }
 
-    if (!ROLES_CONFIG.tienePermiso(session.user.role ?? '', 'reportes.generate')) {
+    if (!tienePermisoEfectivo(session.user, 'reportes.generate')) {
       return { success: false as const, error: 'No autorizado para ver reportes' }
     }
 
@@ -40,7 +40,7 @@ export async function listarReporteDetalleAction(filters?: ListarReporteInput) {
       return { success: false as const, error: 'No autenticado' }
     }
 
-    if (!ROLES_CONFIG.tienePermiso(session.user.role ?? '', 'reportes.generate')) {
+    if (!tienePermisoEfectivo(session.user, 'reportes.generate')) {
       return { success: false as const, error: 'No autorizado para ver reportes' }
     }
 

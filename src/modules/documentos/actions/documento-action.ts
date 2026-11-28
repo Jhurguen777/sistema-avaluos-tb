@@ -10,7 +10,7 @@
 "use server"
 
 import { auth } from '@/shared/auth/nextauth'
-import { ROLES_CONFIG } from '@/config/roles'
+import { tienePermisoEfectivo, type UsuarioSesion } from '@/shared/security/permisos-efectivos'
 import { auditService, AuditAction } from '@/shared/security/audit-service'
 import { documentoService } from '../services/documento-service'
 import { prisma } from '@/shared/database/prisma'
@@ -27,14 +27,22 @@ const TIPOS_VALIDOS: TipoDocumento[] = [
   'OTRO',
 ]
 
-/** Verifica permiso sobre el avalúo: propietario o permiso avaluos.update */
-function puedeModificar(
-  role: string | undefined,
+/**
+ * Permite modificar archivos de un avalúo: dueño del avalúo, 'avaluos.update'
+ * efectivo, o el toggle granular de documentos correspondiente
+ * ('documentos.create' para subir / 'documentos.delete' para eliminar).
+ * Así los toggles del panel de usuarios tienen EFECTO REAL: revocando
+ * 'avaluos.update' + 'documentos.X' se cierra el acceso aunque no sea dueño.
+ */
+function puedeModificarArchivos(
+  user: UsuarioSesion | null | undefined,
   createdBy: string | null | undefined,
   userId: string | undefined,
+  accion: 'create' | 'delete',
 ): boolean {
-  if (ROLES_CONFIG.tienePermiso(role ?? '', 'avaluos.update')) return true
-  return Boolean(createdBy && userId && createdBy === userId)
+  if (createdBy && userId && createdBy === userId) return true
+  if (tienePermisoEfectivo(user, `documentos.${accion}`)) return true
+  return tienePermisoEfectivo(user, 'avaluos.update')
 }
 
 /**
@@ -50,14 +58,27 @@ export async function subirDocumentoAction(formData: FormData) {
     }
 
     const avaluoId = String(formData.get('avaluoId') || '')
-    const files = formData
-      .getAll('file')
-      .filter((f): f is File => f instanceof File && f.size > 0)
+    const archivosRaw = formData.getAll('file')
     const tipos = formData.getAll('tipo').map((t) => String(t))
     const descripciones = formData.getAll('descripcion').map((d) => String(d || ''))
 
     if (!avaluoId) return { success: false as const, error: 'Falta el ID del avalúo' }
-    if (files.length === 0) {
+
+    // Alineación por ÍNDICE: cada archivo conserva el tipo/descripción de su
+    // misma posición. Un archivo vacío/corrupto se SALTA sin desalinear a los
+    // siguientes (antes el filtro desplazaba los tipos y un PDF podía quedar
+    // guardado como FOTOGRAFÍA).
+    const pares: { file: File; tipo: TipoDocumento; descripcion?: string }[] = []
+    archivosRaw.forEach((f, i) => {
+      if (!(f instanceof File) || f.size === 0) return
+      pares.push({
+        file: f,
+        tipo: (tipos[i] || 'OTRO') as TipoDocumento,
+        descripcion: descripciones[i] || undefined,
+      })
+    })
+
+    if (pares.length === 0) {
       return { success: false as const, error: 'Debe seleccionar al menos un archivo' }
     }
 
@@ -67,7 +88,7 @@ export async function subirDocumentoAction(formData: FormData) {
       select: { estado: true, createdBy: true },
     })
     if (!avaluo) return { success: false as const, error: 'Avalúo no encontrado' }
-    if (!puedeModificar(session.user.role, avaluo.createdBy, session.user.id)) {
+    if (!puedeModificarArchivos(session.user, avaluo.createdBy, session.user.id, 'create')) {
       return {
         success: false as const,
         error: 'No autorizado para modificar los archivos de este avalúo',
@@ -84,9 +105,7 @@ export async function subirDocumentoAction(formData: FormData) {
     const subidos: unknown[] = []
     const fallidos: { nombre: string; error: string }[] = []
 
-    for (let i = 0; i < files.length; i++) {
-      const tipo = (tipos[i] || 'OTRO') as TipoDocumento
-      const file = files[i]
+    for (const { file, tipo, descripcion } of pares) {
       try {
         if (!TIPOS_VALIDOS.includes(tipo)) {
           throw new Error('Tipo de documento inválido')
@@ -95,7 +114,7 @@ export async function subirDocumentoAction(formData: FormData) {
           avaluoId,
           tipo,
           file,
-          descripciones[i] || undefined,
+          descripcion,
         )
         subidos.push(doc)
         await auditService.log({
@@ -126,6 +145,21 @@ export async function listarDocumentosAction(avaluoId: string) {
     if (!session?.user) {
       return { success: false as const, error: 'No autenticado' }
     }
+    // Guard de propiedad: sin esto, cualquier usuario autenticado podía listar
+    // los metadatos (tipo, nombre original, tamaño) de avalúos ajenos
+    const avaluo = await prisma.avaluo.findUnique({
+      where: { id: avaluoId },
+      select: { createdBy: true },
+    })
+    if (!avaluo) return { success: false as const, error: 'Avalúo no encontrado' }
+    // Listar usa el permiso de lectura de documentos (o dueño / avaluos.update)
+    const puedeVer =
+      tienePermisoEfectivo(session.user, 'documentos.read') ||
+      tienePermisoEfectivo(session.user, 'avaluos.update') ||
+      (avaluo.createdBy != null && avaluo.createdBy === session.user.id)
+    if (!puedeVer) {
+      return { success: false as const, error: 'No autorizado para ver los archivos de este avalúo' }
+    }
     const docs = await documentoService.listarPorAvaluo(avaluoId)
     return { success: true as const, data: docs }
   } catch (error) {
@@ -148,6 +182,7 @@ export async function eliminarDocumentoAction(id: string) {
     // Localizar el archivo y su avalúo dueño (documento directo; foto vía producto)
     let estado: string | null = null
     let esPropietario = false
+    let tablaOrigen: 'Documento' | 'ProductImage' | null = null
 
     const doc = await prisma.documento.findUnique({
       where: { id },
@@ -155,7 +190,8 @@ export async function eliminarDocumentoAction(id: string) {
     })
     if (doc) {
       estado = doc.avaluo.estado
-      esPropietario = puedeModificar(session.user.role, doc.avaluo.createdBy, session.user.id)
+      esPropietario = puedeModificarArchivos(session.user, doc.avaluo.createdBy, session.user.id, 'delete')
+      tablaOrigen = 'Documento'
     } else {
       const img = await prisma.productImage.findUnique({
         where: { id },
@@ -169,11 +205,12 @@ export async function eliminarDocumentoAction(id: string) {
         // Foto: propietario si posee algún avalúo del inmueble; bloqueada si
         // algún avalúo del inmueble está aprobado (protege PDFs ya emitidos)
         esPropietario = img.product.avaluos.some((a) =>
-          puedeModificar(session.user.role, a.createdBy, session.user.id),
+          puedeModificarArchivos(session.user, a.createdBy, session.user.id, 'delete'),
         )
         estado = img.product.avaluos.some((a) => a.estado === 'APROBADO')
           ? 'APROBADO'
           : img.product.avaluos[0]?.estado ?? null
+        tablaOrigen = 'ProductImage'
       }
     }
 
@@ -194,7 +231,7 @@ export async function eliminarDocumentoAction(id: string) {
     await auditService.log({
       userId: session.user.id!,
       action: AuditAction.DOCUMENTO_DELETED,
-      tableName: 'Documento',
+      tableName: tablaOrigen ?? 'Documento',
       recordId: id,
     })
     return { success: true as const, data: { id } }

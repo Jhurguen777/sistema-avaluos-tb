@@ -5,7 +5,7 @@
  */
 
 /** Fuentes de scraping soportadas */
-export type ScraperFuente = "C21" | "REMAX"
+export type ScraperFuente = "C21" | "REMAX" | "ALFA"
 
 /** Estado del job de scraping */
 export type ScraperJobEstado = "EJECUTANDO" | "COMPLETADO" | "ERROR" | "CANCELADO"

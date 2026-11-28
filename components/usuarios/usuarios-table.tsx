@@ -13,6 +13,7 @@ import {
   SelectItem,
   SelectTrigger,
 } from "@/components/ui/select"
+import type { ListUsersInput } from "@/modules/users/validators/user-validator"
 
 interface User {
   id: string
@@ -27,10 +28,9 @@ interface User {
 interface UsersTableProps {
   initialUsers: User[]
   initialTotal: number
-  onUserChange?: () => void
 }
 
-export function UsuariosTable({ initialUsers, initialTotal, onUserChange }: UsersTableProps) {
+export function UsuariosTable({ initialUsers, initialTotal }: UsersTableProps) {
   const [users, setUsers] = useState<User[]>(initialUsers)
   const [total, setTotal] = useState(initialTotal)
   const [isLoading, setIsLoading] = useState(false)
@@ -46,14 +46,13 @@ export function UsuariosTable({ initialUsers, initialTotal, onUserChange }: User
     const pageToUse = targetPage ?? page
     setIsLoading(true)
     try {
-      const params: any = {
+      const params: ListUsersInput = {
         page: pageToUse,
         limit,
+        ...(search ? { search } : {}),
+        ...(roleFilter !== "all" ? { role: roleFilter as ListUsersInput["role"] } : {}),
+        ...(isActiveFilter !== "all" ? { isActive: isActiveFilter === "true" } : {}),
       }
-
-      if (search) params.search = search
-      if (roleFilter !== "all") params.role = roleFilter
-      if (isActiveFilter !== "all") params.isActive = isActiveFilter === "true"
 
       const { listUsersAction } = await import("@/modules/users/actions")
       const result = await listUsersAction(params)
@@ -61,13 +60,20 @@ export function UsuariosTable({ initialUsers, initialTotal, onUserChange }: User
       if (result.success && result.data) {
         setUsers(result.data.users)
         setTotal(result.data.pagination.total)
-        onUserChange?.()
+        // NOTA: no se llama onUserChange aquí — avisar al padre provoca el
+        // remount de la tabla (key+1) y resetea los filtros recién aplicados.
       }
     } catch (error) {
       console.error("Error filtering users:", error)
     } finally {
       setIsLoading(false)
     }
+  }
+
+  /** Filtrar desde el botón/Enter: siempre vuelve a la página 1 */
+  const aplicarFiltrosDesdeInicio = () => {
+    setPage(1)
+    return applyFilters(1)
   }
 
   const totalPages = Math.ceil(total / limit)
@@ -86,7 +92,7 @@ export function UsuariosTable({ initialUsers, initialTotal, onUserChange }: User
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="w-full h-10 sm:h-11 pl-10 pr-4 border-2 border-border/50 rounded-md focus:border-[#FAB90E] focus:outline-none transition-all duration-200 text-sm"
-              onKeyDown={(e) => e.key === "Enter" && applyFilters()}
+              onKeyDown={(e) => e.key === "Enter" && aplicarFiltrosDesdeInicio()}
             />
           </div>
 
@@ -120,7 +126,7 @@ export function UsuariosTable({ initialUsers, initialTotal, onUserChange }: User
             </Select>
 
             <button
-              onClick={() => applyFilters()}
+              onClick={aplicarFiltrosDesdeInicio}
               disabled={isLoading}
               className="h-10 sm:h-11 px-4 sm:px-6 bg-[#233C7A] hover:bg-[#1e3566] shadow-lg hover:shadow-xl transition-all duration-300 text-white font-medium rounded-md disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center w-full sm:w-auto text-sm"
             >

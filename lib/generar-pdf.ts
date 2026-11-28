@@ -1,12 +1,18 @@
 /**
- * Generador del PDF de Informe de Avalúo Inmobiliario.
+ * Generador del PDF de Informe de Avalúo Inmobiliario — Diseño 2026.
  *
- * A4 horizontal, layout de 2 columnas, identidad visual azul institucional.
+ * Formato A4 horizontal de 8 páginas con portada editorial:
+ *   1. Portada (identidad + valor comercial destacado + estado)
+ *   2. Ficha técnica del inmueble
+ *   3. Valoración (resumen de valores + depreciación)
+ *   4. Evidencia fotográfica + listado de equipamientos
+ *   5. Mapa de ubicación a página completa
+ *   6. Radar de equipamientos a página completa + leyenda
+ *   7. Mapa de equipamientos a página completa + análisis de entorno
+ *   8. Documentación del expediente + nota y firma
+ *
  * Pensado para ser consumido por `app/dashboard/avaluos/[id]/page.tsx` con
- * datos ya materializados (fotos dataURL, mapas dataURL, equipamientos con
- * coords reales).
- *
- * No hace consultas a la BD: recibe todo lo que necesita en `DatosAvaluo`.
+ * datos ya materializados (fotos dataURL, mapas dataURL). No consulta la BD.
  */
 
 import jsPDF from "jspdf"
@@ -38,11 +44,23 @@ export interface EquipamientoPDF {
   nombre: string
   direccion: string | null
   distancia: number
+  /** Coordenadas reales para dibujar el punto sobre el mapa del PDF */
+  lat: number
+  lng: number
 }
 
 export interface FotoPDF {
   dataUrl: string
   descripcion?: string | null
+}
+
+export interface DocumentoExpedientePDF {
+  tipo: string
+  nombreArchivo: string
+  descripcion: string | null
+  fecha: string
+  /** Número de anexo físico al final del informe (si su contenido se adjunta) */
+  anexo?: number
 }
 
 export interface DatosAvaluo {
@@ -136,6 +154,9 @@ export interface DatosAvaluo {
   radioAnalisis: number
   equipamientos: EquipamientoPDF[]
   analisisEntorno: string
+
+  // Documentación del expediente (checklist)
+  documentos: DocumentoExpedientePDF[]
 }
 
 // ============================================================
@@ -144,9 +165,9 @@ export interface DatosAvaluo {
 
 const COLOR = {
   primary: [15, 30, 71] as [number, number, number], // azul institucional
-  primaryLight: [37, 99, 235] as [number, number, number], // azul medio
-  gold: [250, 185, 14] as [number, number, number], // dorado de acento
-  bg: [243, 244, 246] as [number, number, number], // gris muy claro
+  primaryLight: [37, 99, 235] as [number, number, number],
+  gold: [250, 185, 14] as [number, number, number],
+  bg: [243, 244, 246] as [number, number, number],
   bgAlt: [229, 231, 235] as [number, number, number],
   border: [209, 213, 219] as [number, number, number],
   text: [30, 41, 59] as [number, number, number],
@@ -158,15 +179,35 @@ const COLOR = {
 
 const PAGE_W = 297
 const PAGE_H = 210
-const MARGIN = 8
-const COL_GAP = 5
-const COL_W = (PAGE_W - MARGIN * 2 - COL_GAP) / 2 // ≈ 138
+const MARGIN = 10
+const COL_GAP = 6
+const COL_W = (PAGE_W - MARGIN * 2 - COL_GAP) / 2 // ≈ 135.5
 const COL_L_X = MARGIN
 const COL_R_X = MARGIN + COL_W + COL_GAP
-const HEADER_BOTTOM = 32
+const HEADER_BOTTOM = 30
+const FULL_W = PAGE_W - MARGIN * 2 // 277
+/** Mapa a página completa: 132 mm de alto, ancho proporcional (aspecto 2:1) */
+const MAPA_FULL_H = 132
+const MAPA_FULL_W = MAPA_FULL_H * 2 // 264, centrado
+
+/** Tipos de documento del expediente que muestra el checklist del PDF
+ *  (AVALUO_PDF se excluye: es el propio informe, autorreferencial) */
+const TIPOS_DOCUMENTO_EXPEDIENTE: Array<{ tipo: string; label: string }> = [
+  { tipo: "FOLIO_REAL", label: "Folio Real" },
+  { tipo: "CATASTRO", label: "Catastro" },
+  { tipo: "IMPUESTOS", label: "Impuestos" },
+  { tipo: "PLANO", label: "Plano" },
+  { tipo: "FOTOGRAFIA", label: "Fotografía" },
+  { tipo: "OTRO", label: "Otros" },
+]
+
+/** Etiqueta legible de un tipo de documento (para anexos) */
+export function labelTipoDocumento(tipo: string): string {
+  return TIPOS_DOCUMENTO_EXPEDIENTE.find((t) => t.tipo === tipo)?.label ?? tipo
+}
 
 // ============================================================
-// HELPERS DE DIBUJO
+// HELPERS DE TEXTO Y DIBUJO
 // ============================================================
 
 function money(n: number | null | undefined): string {
@@ -179,72 +220,595 @@ function textOrDefault(v: string | null | undefined): string {
   return v
 }
 
-/** Barra institucional + título de sección numerado */
-function sectionTitle(
-  doc: jsPDF,
-  x: number,
-  y: number,
-  w: number,
-  num: string,
-  title: string,
-): number {
-  const barH = 7.5
-  doc.setFillColor(...COLOR.primary)
-  doc.rect(x, y, w, barH, "F")
-  // Cuadro dorado con el número
+/** Recorta un texto a una línea del ancho dado, con elipsis final */
+function recortar(doc: jsPDF, texto: string, ancho: number): string {
+  const lineas = doc.splitTextToSize(texto, ancho)
+  if (lineas.length <= 1) return lineas[0] ?? ""
+  return lineas[0].replace(/\s+\S*$/, "") + "…"
+}
+
+function hexToRgb(hex: string): [number, number, number] {
+  const h = hex.replace("#", "")
+  return [
+    parseInt(h.substring(0, 2), 16),
+    parseInt(h.substring(2, 4), 16),
+    parseInt(h.substring(4, 6), 16),
+  ]
+}
+
+/**
+ * Encabezado de sección: número en círculo dorado + título navy + línea fina.
+ * Devuelve la Y donde continúa el contenido.
+ */
+function seccion(doc: jsPDF, num: string, titulo: string, x: number, y: number, w: number): number {
+  const r = 6.4
   doc.setFillColor(...COLOR.gold)
-  doc.rect(x, y, barH, barH, "F")
-  doc.setTextColor(...COLOR.primary)
+  doc.circle(x + r, y - r + 1, r, "F")
+  doc.setFillColor(...COLOR.primary)
+  doc.circle(x + r, y - r + 1, r - 1.1, "F")
+  doc.setTextColor(...COLOR.gold)
   doc.setFont("helvetica", "bold")
   doc.setFontSize(10)
-  doc.text(num, x + barH / 2, y + barH - 2.2, { align: "center" })
-  // Título
-  doc.setTextColor(...COLOR.white)
+  doc.text(num, x + r, y - r + 3.7, { align: "center" })
+
+  doc.setTextColor(...COLOR.primary)
   doc.setFont("helvetica", "bold")
-  doc.setFontSize(11)
-  doc.text(title.toUpperCase(), x + barH + 2.5, y + barH - 2.2)
-  return y + barH + 2.5
+  doc.setFontSize(12.5)
+  doc.text(titulo.toUpperCase(), x + r * 2 + 3, y - 2.4)
+
+  doc.setDrawColor(...COLOR.gold)
+  doc.setLineWidth(0.7)
+  doc.line(x + r * 2 + 3, y + 1.2, x + w, y + 1.2)
+  return y + 6
 }
 
-/** Tabla ficha de 2 columnas (campo | valor), hasta 2 subcolumnas */
-function fichaTabla(
-  doc: jsPDF,
-  x: number,
-  y: number,
-  w: number,
-  rows: Array<[string, string | null | undefined]>,
-  options: { lineHeight?: number; fontSize?: number; valueColor?: [number, number, number] } = {},
-): number {
-  const { lineHeight = 5, fontSize = 8, valueColor = COLOR.text } = options
-  const labelW = w * 0.45
-  const valueX = x + labelW + 1
-
+/**
+ * Ficha minimalista: etiqueta gris a la izquierda, valor en negrita a la
+ * derecha, separadores finos (sin cebra ni caja cerrada).
+ */
+function ficha(doc: jsPDF, x: number, y: number, w: number, rows: Array<[string, string | null]>): number {
+  const lh = 5.6
+  const labelW = w * 0.42
   rows.forEach(([label, value], i) => {
-    const ry = y + i * lineHeight
-    // Fila alterna
-    if (i % 2 === 0) {
-      doc.setFillColor(...COLOR.bg)
-      doc.rect(x, ry - 4, w, lineHeight, "F")
-    }
+    const ry = y + i * lh
     doc.setFont("helvetica", "normal")
-    doc.setFontSize(fontSize)
+    doc.setFontSize(8)
     doc.setTextColor(...COLOR.textMuted)
-    doc.text(label, x + 2, ry)
+    doc.text(label, x, ry)
     doc.setFont("helvetica", "bold")
-    doc.setFontSize(fontSize + 0.5)
-    doc.setTextColor(...valueColor)
-    const txt = doc.splitTextToSize(textOrDefault(value), w - labelW - 4)
-    doc.text(txt, valueX, ry)
+    doc.setFontSize(8.8)
+    doc.setTextColor(...COLOR.text)
+    doc.text(
+      recortar(doc, textOrDefault(value), w - labelW - 2),
+      x + labelW,
+      ry,
+    )
+    if (i < rows.length - 1) {
+      doc.setDrawColor(...COLOR.border)
+      doc.setLineWidth(0.15)
+      doc.line(x, ry + lh - 3.2, x + w, ry + lh - 3.2)
+    }
+  })
+  return y + rows.length * lh
+}
+
+/** Chip redondeado con texto (para servicios / operación / estado) */
+function chip(doc: jsPDF, x: number, y: number, texto: string, fill: [number, number, number], textoBlanco = false): number {
+  doc.setFont("helvetica", "bold")
+  doc.setFontSize(7)
+  const w = doc.getTextWidth(texto) + 6
+  const h = 5.4
+  doc.setFillColor(...fill)
+  doc.roundedRect(x, y, w, h, 1.4, 1.4, "F")
+  doc.setTextColor(...(textoBlanco ? COLOR.white : COLOR.primary))
+  doc.text(texto, x + 3, y + 3.7)
+  return w + 2
+}
+
+// ============================================================
+// GENERADOR PRINCIPAL
+// ============================================================
+
+export function generarPDFAvaluo(datos: DatosAvaluo): jsPDF {
+  const doc = new jsPDF({
+    orientation: "landscape",
+    unit: "mm",
+    format: "a4",
+    compress: true,
   })
 
-  // Borde
-  doc.setDrawColor(...COLOR.border)
-  doc.setLineWidth(0.2)
-  doc.rect(x, y - 4, w, rows.length * lineHeight, "S")
-  return y + rows.length * lineHeight
+  // =========================================================
+  // PÁGINA 1 — PORTADA
+  // =========================================================
+  dibujarPortada(doc, datos)
+  dibujarPie(doc, datos)
+
+  // =========================================================
+  // PÁGINA 2 — FICHA TÉCNICA
+  // =========================================================
+  doc.addPage()
+  dibujarCabeceraContinua(doc, datos, "Ficha Técnica del Inmueble")
+
+  const y = seccion(doc, "01", "Datos Generales", COL_L_X, HEADER_BOTTOM, COL_W)
+  ficha(doc, COL_L_X, y + 2, COL_W, [
+    ["Código Interno", datos.codigoInmueble],
+    ["Tipo de Inmueble", datos.tipoInmueble],
+    ["Operación", datos.operacion],
+    ["Dirección", datos.direccion ?? null],
+    ["Zona / Barrio", datos.zona],
+    ["Municipio", datos.municipio],
+    ["Provincia", datos.provincia],
+    ["Departamento", datos.departamento],
+    ["Código Catastral", datos.codigoCatastral],
+    ["N° de Folio Real", datos.folioReal],
+    ["Manzano", datos.manzano],
+    ["Calle Principal", datos.callePrincipal],
+    ["Número", datos.numero],
+    ["Entre Calles", datos.entreCalles],
+  ])
+
+  let yR = seccion(doc, "02", "Características y Coordenadas", COL_R_X, HEADER_BOTTOM, COL_W)
+
+  // Tarjeta de superficies (3 columnas)
+  doc.setFillColor(...COLOR.bg)
+  doc.roundedRect(COL_R_X, yR, COL_W, 18, 2, 2, "F")
+  const supCols: Array<[string, string]> = [
+    ["TERRENO", datos.superficieTerreno != null ? `${datos.superficieTerreno} m²` : "—"],
+    ["CONSTRUIDA", datos.superficieConstruida != null ? `${datos.superficieConstruida} m²` : "—"],
+    ["AÑO", datos.anoConstruccion != null ? String(datos.anoConstruccion) : "—"],
+  ]
+  supCols.forEach(([lab, val], i) => {
+    const cx = COL_R_X + (i * COL_W) / 3
+    doc.setFont("helvetica", "normal")
+    doc.setFontSize(6.5)
+    doc.setTextColor(...COLOR.textMuted)
+    doc.text(lab, cx + COL_W / 6, yR + 6, { align: "center" })
+    doc.setFont("helvetica", "bold")
+    doc.setFontSize(11)
+    doc.setTextColor(...COLOR.primary)
+    doc.text(val, cx + COL_W / 6, yR + 13, { align: "center" })
+  })
+  yR += 23
+
+  yR = ficha(doc, COL_R_X, yR, COL_W, [
+    ["Habitaciones", datos.habitaciones != null ? String(datos.habitaciones) : null],
+    ["Baños", datos.banos != null ? String(datos.banos) : null],
+    ["Cocheras", datos.cocheras != null ? String(datos.cocheras) : null],
+    ["Frente del Lote", datos.terrenoFrente != null ? `${datos.terrenoFrente} m` : null],
+    ["Fondo del Lote", datos.terrenoFondo != null ? `${datos.terrenoFondo} m` : null],
+    ["Forma del Lote", datos.terrenoForma],
+    ["Tipo de Vía", datos.terrenoTipoVia],
+    ["Esquina", datos.terrenoEsEsquina ? "Sí" : "No"],
+    ["Latitud", datos.latitud != null ? datos.latitud.toFixed(6) : null],
+    ["Longitud", datos.longitud != null ? datos.longitud.toFixed(6) : null],
+  ])
+
+  // Servicios como chips (medidos con la fuente del chip: sin desbordes)
+  if (datos.servicios.length > 0) {
+    let cx = COL_R_X
+    let cy = yR + 6
+    doc.setFont("helvetica", "bold")
+    doc.setFontSize(8)
+    doc.setTextColor(...COLOR.primary)
+    doc.text("SERVICIOS", COL_R_X, yR + 2)
+    datos.servicios.slice(0, 8).forEach((s) => {
+      doc.setFont("helvetica", "bold")
+      doc.setFontSize(7)
+      const wChip = doc.getTextWidth(s) + 8
+      if (cx + wChip > COL_R_X + COL_W) {
+        cx = COL_R_X
+        cy += 7.4
+      }
+      cx += chip(doc, cx, cy, s, COLOR.bgAlt) + 1
+    })
+  }
+
+  dibujarPie(doc, datos)
+
+  // =========================================================
+  // PÁGINA 3 — VALORACIÓN
+  // =========================================================
+  doc.addPage()
+  dibujarCabeceraContinua(doc, datos, "Valoración")
+
+  const yV = seccion(doc, "03", "Resumen de Valores", COL_L_X, HEADER_BOTTOM, COL_W)
+  const yV2 = dibujarResumenValores(doc, COL_L_X, yV + 2, COL_W, datos)
+
+  const yVd = seccion(doc, "04", "Valores Derivados por Tipo", COL_L_X, yV2 + 6, COL_W)
+  dibujarValoresDerivados(doc, COL_L_X, yVd + 2, COL_W, datos)
+
+  const yD2 = seccion(doc, "05", "Vida Útil y Depreciación", COL_R_X, HEADER_BOTTOM, COL_W)
+  dibujarVidaUtil(doc, COL_R_X, yD2 + 2, COL_W, datos)
+
+  dibujarPie(doc, datos)
+
+  // =========================================================
+  // PÁGINA 4 — EVIDENCIA FOTOGRÁFICA + LISTADO
+  // =========================================================
+  doc.addPage()
+  dibujarCabeceraContinua(doc, datos, "Evidencia y Entorno")
+
+  const yF = seccion(doc, "06", "Fotografías del Inmueble", COL_L_X, HEADER_BOTTOM, COL_W)
+  dibujarFotos(doc, datos.fotos, COL_L_X, yF + 2, COL_W)
+
+  const yL2 = seccion(doc, "07", "Equipamientos Cercanos", COL_R_X, HEADER_BOTTOM, COL_W)
+  dibujarListadoEquipamientos(doc, COL_R_X, yL2 + 2, COL_W, datos)
+
+  dibujarPie(doc, datos)
+
+  // =========================================================
+  // PÁGINA 5 — MAPA DE UBICACIÓN (página completa)
+  // =========================================================
+  doc.addPage()
+  dibujarCabeceraContinua(doc, datos, "Ubicación del Inmueble")
+
+  const yU = seccion(doc, "08", "Mapa de Ubicación", MARGIN, HEADER_BOTTOM, FULL_W)
+  const rectU = dibujarMapaFull(doc, datos.mapaUbicacion, yU + 2)
+  if (datos.latitud != null && datos.longitud != null) {
+    const posU = calcularPosicionesMapa(rectU, datos.latitud, datos.longitud, ZOOM_UBICACION, datos)
+    dibujarMarcadoresMapa(doc, posU, rectU)
+  }
+  dibujarBarraCoordenadas(doc, yU + MAPA_FULL_H + 5, datos)
+
+  dibujarPie(doc, datos)
+
+  // =========================================================
+  // PÁGINA 6 — RADAR (página completa) + LEYENDA
+  // =========================================================
+  doc.addPage()
+  dibujarCabeceraContinua(doc, datos, "Radar de Equipamientos")
+
+  const yRa = seccion(doc, "09", `Radar de Equipamientos — Radio ${datos.radioAnalisis} m`, MARGIN, HEADER_BOTTOM, FULL_W)
+  const rectRa = dibujarMapaFull(doc, datos.mapaRadar, yRa + 2)
+  if (datos.latitud != null && datos.longitud != null) {
+    const posRa = calcularPosicionesMapa(rectRa, datos.latitud, datos.longitud, ZOOM_ENTORNO, datos)
+    dibujarAnillosRadar(doc, rectRa, posRa.centro, datos.latitud, datos.radioAnalisis)
+    dibujarLineasGuia(doc, posRa.centro, posRa)
+    dibujarMarcadoresMapa(doc, posRa, rectRa)
+  }
+  dibujarLeyendaEquipamientos(doc, yRa + MAPA_FULL_H + 5, datos)
+
+  dibujarPie(doc, datos)
+
+  // =========================================================
+  // PÁGINA 7 — MAPA DE EQUIPAMIENTOS + ANÁLISIS
+  // =========================================================
+  doc.addPage()
+  dibujarCabeceraContinua(doc, datos, "Mapa de Equipamientos y Entorno")
+
+  const yE = seccion(doc, "10", "Mapa de Equipamientos y Análisis de Entorno", MARGIN, HEADER_BOTTOM, FULL_W)
+  const rectE = dibujarMapaFull(doc, datos.mapaEquipamientos, yE + 2)
+  if (datos.latitud != null && datos.longitud != null) {
+    const posE = calcularPosicionesMapa(rectE, datos.latitud, datos.longitud, ZOOM_ENTORNO, datos)
+    // Círculo del radio de análisis (dorado punteado, recortado al mapa)
+    doc.saveGraphicsState()
+    doc.rect(rectE.x - 0.3, rectE.y - 0.3, rectE.w + 0.6, rectE.h + 0.6)
+    doc.clip()
+    doc.setDrawColor(...COLOR.gold)
+    doc.setLineWidth(0.55)
+    doc.setLineDashPattern([2, 1.4], 0)
+    doc.circle(posE.centro.x, posE.centro.y, (datos.radioAnalisis / metrosPorPixel(datos.latitud, ZOOM_ENTORNO)) * (rectE.w / CANVAS_W), "S")
+    doc.setLineDashPattern([], 0)
+    doc.restoreGraphicsState()
+    dibujarMarcadoresMapa(doc, posE, rectE)
+  }
+  dibujarBandaAnalisis(doc, yE + MAPA_FULL_H + 5, datos)
+
+  dibujarPie(doc, datos)
+
+  // =========================================================
+  // PÁGINA 8 — DOCUMENTACIÓN + NOTA Y FIRMA
+  // =========================================================
+  doc.addPage()
+  dibujarCabeceraContinua(doc, datos, "Documentación y Cierre")
+
+  const yDoc = seccion(doc, "11", "Documentación del Expediente", MARGIN, HEADER_BOTTOM, FULL_W)
+  dibujarDocumentacionExpediente(doc, MARGIN, yDoc + 2, FULL_W, datos.documentos)
+
+  dibujarNotaYFirma(doc, datos)
+  dibujarPie(doc, datos)
+
+  return doc
 }
 
-/** Donut chart de depreciación usando pie slices */
+// ============================================================
+// PORTADA
+// ============================================================
+
+function dibujarPortada(doc: jsPDF, d: DatosAvaluo): void {
+  // Fondo navy completo
+  doc.setFillColor(...COLOR.primary)
+  doc.rect(0, 0, PAGE_W, PAGE_H, "F")
+
+  // Bandas doradas
+  doc.setFillColor(...COLOR.gold)
+  doc.rect(0, 0, PAGE_W, 2.4, "F")
+  doc.rect(0, PAGE_H - 14, PAGE_W, 2.4, "F")
+
+  // Logos
+  let cursorX = MARGIN + 4
+  if (d.logoIzquierdo) {
+    try {
+      doc.addImage(d.logoIzquierdo, "PNG", cursorX, 10, 30, 22, undefined, "FAST")
+      cursorX += 34
+    } catch {
+      /* noop */
+    }
+  }
+  doc.setTextColor(...COLOR.white)
+  doc.setFont("helvetica", "bold")
+  doc.setFontSize(17)
+  doc.text(d.empresa, cursorX, 19)
+  doc.setFont("helvetica", "normal")
+  doc.setFontSize(8.5)
+  doc.setTextColor(...COLOR.gold)
+  doc.text(d.subtitulo.toUpperCase(), cursorX, 25)
+  if (d.logoDerecho) {
+    try {
+      doc.addImage(d.logoDerecho, "PNG", PAGE_W - MARGIN - 30, 10, 30, 22, undefined, "FAST")
+    } catch {
+      /* noop */
+    }
+  }
+
+  // Título central
+  doc.setTextColor(...COLOR.white)
+  doc.setFont("helvetica", "bold")
+  doc.setFontSize(34)
+  doc.text("INFORME DE AVALÚO", PAGE_W / 2, 72, { align: "center" })
+  doc.setFont("helvetica", "normal")
+  doc.setFontSize(13)
+  doc.setTextColor(...COLOR.gold)
+  doc.text("INMOBILIARIO TÉCNICO", PAGE_W / 2, 81, { align: "center" })
+
+  // Línea divisoria dorada
+  doc.setDrawColor(...COLOR.gold)
+  doc.setLineWidth(0.8)
+  doc.line(PAGE_W / 2 - 55, 87, PAGE_W / 2 + 55, 87)
+
+  // Código del expediente
+  doc.setTextColor(...COLOR.white)
+  doc.setFont("helvetica", "normal")
+  doc.setFontSize(10)
+  doc.text("EXPEDIENTE N°", PAGE_W / 2, 96, { align: "center" })
+  doc.setFont("helvetica", "bold")
+  doc.setFontSize(19)
+  doc.setTextColor(...COLOR.gold)
+  doc.text(d.codigo, PAGE_W / 2, 104.5, { align: "center" })
+
+  // Tarjeta hero: valor comercial + inmueble
+  const cardW = 200
+  const cardH = 44
+  const cardX = (PAGE_W - cardW) / 2
+  const cardY = 114
+  doc.setFillColor(...COLOR.white)
+  doc.roundedRect(cardX, cardY, cardW, cardH, 3, 3, "F")
+  doc.setDrawColor(...COLOR.gold)
+  doc.setLineWidth(1)
+  doc.roundedRect(cardX, cardY, cardW, cardH, 3, 3, "S")
+
+  doc.setFont("helvetica", "normal")
+  doc.setFontSize(8.5)
+  doc.setTextColor(...COLOR.textMuted)
+  doc.text("VALOR COMERCIAL ESTIMADO", cardX + 12, cardY + 10)
+  doc.setFont("helvetica", "bold")
+  doc.setFontSize(23)
+  doc.setTextColor(...COLOR.primary)
+  doc.text(money(d.valorComercial), cardX + 12, cardY + 22)
+  doc.setFont("helvetica", "normal")
+  doc.setFontSize(8.5)
+  doc.setTextColor(...COLOR.textMuted)
+  doc.text(
+    recortar(doc, `${d.nombreInmueble} · ${d.tipoInmueble} · ${d.operacion}`, cardW - 78),
+    cardX + 12,
+    cardY + 34,
+  )
+
+  // Estado (sello limpio a la derecha de la tarjeta)
+  const estadoCfg: Record<string, { c: [number, number, number]; t: string }> = {
+    APROBADO: { c: COLOR.green, t: "APROBADO" },
+    BORRADOR: { c: COLOR.red, t: "BORRADOR" },
+    EN_REVISION: { c: COLOR.gold, t: "EN REVISIÓN" },
+    RECHAZADO: { c: COLOR.red, t: "RECHAZADO" },
+  }
+  const est = estadoCfg[d.estado]
+  if (est) {
+    const ex = cardX + cardW - 62
+    const ey = cardY + 14
+    doc.setFillColor(...est.c)
+    doc.roundedRect(ex, ey, 52, 12, 2, 2, "F")
+    doc.setTextColor(...COLOR.white)
+    doc.setFont("helvetica", "bold")
+    doc.setFontSize(9)
+    doc.text(est.t, ex + 26, ey + 8, { align: "center" })
+  }
+
+  // Metadatos en fila (4 columnas)
+  const metaY = 172
+  const metas: Array<[string, string]> = [
+    ["FECHA DEL AVALÚO", d.fechaElaboracion],
+    ["SOLICITANTE", textOrDefault(d.solicitante)],
+    ["VALUADOR", textOrDefault(d.valuadorNombre)],
+    ["REGISTRO N°", textOrDefault(d.valuadorRegistro ?? d.codigo)],
+  ]
+  const mw = FULL_W / 4
+  metas.forEach(([lab, val], i) => {
+    const mx = MARGIN + i * mw
+    doc.setDrawColor(...COLOR.gold)
+    doc.setLineWidth(0.5)
+    doc.line(mx, metaY, mx + mw - 10, metaY)
+    doc.setTextColor(...COLOR.gold)
+    doc.setFont("helvetica", "bold")
+    doc.setFontSize(7)
+    doc.text(lab, mx, metaY + 5)
+    doc.setTextColor(...COLOR.white)
+    doc.setFont("helvetica", "normal")
+    doc.setFontSize(9.5)
+    doc.text(recortar(doc, val, mw - 12), mx, metaY + 11)
+  })
+
+  // Foto principal del inmueble (si existe) como banda inferior
+  const foto = d.fotos[0]?.dataUrl
+  if (foto) {
+    try {
+      doc.addImage(foto, "JPEG", MARGIN, 188, FULL_W, 16, undefined, "FAST")
+      doc.setDrawColor(...COLOR.gold)
+      doc.setLineWidth(0.6)
+      doc.rect(MARGIN, 188, FULL_W, 16, "S")
+    } catch {
+      /* noop */
+    }
+  }
+}
+
+// ============================================================
+// CABECERAS Y PIE
+// ============================================================
+
+/** Cabecera de páginas de continuación: banda navy + sección a la derecha */
+function dibujarCabeceraContinua(doc: jsPDF, d: DatosAvaluo, seccionTxt: string): void {
+  doc.setFillColor(...COLOR.primary)
+  doc.rect(0, 0, PAGE_W, 16, "F")
+  doc.setFillColor(...COLOR.gold)
+  doc.rect(0, 16, PAGE_W, 0.9, "F")
+
+  let cursorX = MARGIN
+  if (d.logoIzquierdo) {
+    try {
+      doc.addImage(d.logoIzquierdo, "PNG", cursorX, 1.6, 13.5, 12.8, undefined, "FAST")
+      cursorX += 16
+    } catch {
+      /* noop */
+    }
+  }
+  doc.setTextColor(...COLOR.white)
+  doc.setFont("helvetica", "bold")
+  doc.setFontSize(10)
+  doc.text(d.empresa, cursorX, 7)
+  doc.setTextColor(...COLOR.gold)
+  doc.setFont("helvetica", "normal")
+  doc.setFontSize(7.5)
+  doc.text(`Informe ${d.codigo}`, cursorX, 12.5)
+  doc.setFont("helvetica", "bold")
+  doc.setFontSize(8.5)
+  doc.setTextColor(...COLOR.gold)
+  doc.text(seccionTxt.toUpperCase(), PAGE_W - MARGIN, 10.5, { align: "right" })
+}
+
+/** Pie de página: línea fina + empresa + paginación "0X / 08" */
+function dibujarPie(doc: jsPDF, d: DatosAvaluo): void {
+  const total = doc.getNumberOfPages()
+  const actual = doc.getCurrentPageInfo().pageNumber
+  doc.setDrawColor(...COLOR.border)
+  doc.setLineWidth(0.25)
+  doc.line(MARGIN, PAGE_H - 6, PAGE_W - MARGIN, PAGE_H - 6)
+  doc.setFont("helvetica", "normal")
+  doc.setFontSize(6.5)
+  doc.setTextColor(...COLOR.textMuted)
+  doc.text(`${d.empresa} · ${d.subtitulo}`, MARGIN, PAGE_H - 2.6)
+  doc.setFont("helvetica", "bold")
+  doc.setTextColor(...COLOR.primary)
+  doc.text(
+    `${String(actual).padStart(2, "0")} / ${String(total).padStart(2, "0")}`,
+    PAGE_W - MARGIN,
+    PAGE_H - 2.6,
+    { align: "right" },
+  )
+}
+
+// ============================================================
+// SECCIONES DE CONTENIDO
+// ============================================================
+
+/** Resumen de valores: filas limpias + total destacado en tarjeta navy */
+function dibujarResumenValores(doc: jsPDF, x: number, y: number, w: number, d: DatosAvaluo): number {
+  const rows: Array<[string, string, "pos" | "neg" | "neutro"]> = [
+    ["Valor del Terreno", money(d.valorTerreno), "pos"],
+    ["Construcción (Reposición)", money(d.valorReposicionTotal), "neutro"],
+    ["Depreciación Acumulada", `- ${money(d.depreciacionTotal)}`, "neg"],
+    ["Valor Neto de Construcción", money(d.valorNetoConstruccion), "neutro"],
+  ]
+  const lh = 7.2
+  rows.forEach(([lab, val, tipo], i) => {
+    const ry = y + i * lh
+    doc.setFont("helvetica", "normal")
+    doc.setFontSize(9)
+    doc.setTextColor(...COLOR.textMuted)
+    doc.text(lab, x, ry)
+    doc.setFont("helvetica", "bold")
+    doc.setFontSize(10)
+    doc.setTextColor(...(tipo === "pos" ? COLOR.green : tipo === "neg" ? COLOR.red : COLOR.text))
+    doc.text(val, x + w, ry, { align: "right" })
+    doc.setDrawColor(...COLOR.border)
+    doc.setLineWidth(0.15)
+    doc.line(x, ry + 2.6, x + w, ry + 2.6)
+  })
+
+  // Total: tarjeta navy con número dorado
+  const ty = y + rows.length * lh + 3
+  doc.setFillColor(...COLOR.primary)
+  doc.roundedRect(x, ty, w, 15.5, 2, 2, "F")
+  doc.setTextColor(...COLOR.white)
+  doc.setFont("helvetica", "normal")
+  doc.setFontSize(8)
+  doc.text("VALOR COMERCIAL TOTAL", x + 4, ty + 6)
+  doc.setFont("helvetica", "bold")
+  doc.setFontSize(15)
+  doc.setTextColor(...COLOR.gold)
+  doc.text(money(d.valorComercial), x + w - 4, ty + 11, { align: "right" })
+  return ty + 15.5
+}
+
+/** Valores derivados según el tipo de avalúo (venta rápida / alquiler / capital) */
+function dibujarValoresDerivados(doc: jsPDF, x: number, y: number, w: number, d: DatosAvaluo): number {
+  const derivados: Array<[string, string, string]> = []
+  if (d.valorVentaRapida != null) derivados.push(["Venta Rápida", money(d.valorVentaRapida), "USD"])
+  if (d.valorAlquiler != null) derivados.push(["Alquiler Mensual", money(d.valorAlquiler), "USD/mes"])
+  if (d.valorCapitalComercial != null) derivados.push(["Capital Comercial", money(d.valorCapitalComercial), "USD"])
+
+  if (derivados.length === 0) {
+    doc.setFont("helvetica", "italic")
+    doc.setFontSize(8.5)
+    doc.setTextColor(...COLOR.textMuted)
+    doc.text("Avalúo de tipo comercial: no aplican valores derivados.", x, y + 4)
+    return y + 10
+  }
+
+  const lh = 7
+  derivados.forEach(([lab, val, uni], i) => {
+    const ry = y + i * lh
+    doc.setFont("helvetica", "normal")
+    doc.setFontSize(9)
+    doc.setTextColor(...COLOR.textMuted)
+    doc.text(`${lab} (${uni})`, x, ry)
+    doc.setFont("helvetica", "bold")
+    doc.setFontSize(10)
+    doc.setTextColor(...COLOR.primaryLight)
+    doc.text(val, x + w, ry, { align: "right" })
+    doc.setDrawColor(...COLOR.border)
+    doc.setLineWidth(0.15)
+    doc.line(x, ry + 2.6, x + w, ry + 2.6)
+  })
+  return y + derivados.length * lh
+}
+
+/** Vida útil + donut de depreciación */
+function dibujarVidaUtil(doc: jsPDF, x: number, y: number, w: number, d: DatosAvaluo): void {
+  const dataW = w * 0.58
+  ficha(doc, x, y, dataW, [
+    ["Vida Útil Total", `${d.vidaUtilTotal} años`],
+    ["Año de Construcción", d.anoConstruccion != null ? String(d.anoConstruccion) : "—"],
+    ["Años Transcurridos", `${d.anosTranscurridos} años`],
+    ["Vida Útil Restante", `${d.vidaUtilRestante} años`],
+  ])
+
+  // Donut
+  const cx = x + dataW + (w - dataW) / 2
+  const cy = y + 17
+  donutDepreciacion(doc, cx, cy, 15, 8.2, d.porcentajeDepreciacion)
+}
+
+/** Donut de depreciación usando pie slices */
 function donutDepreciacion(
   doc: jsPDF,
   cx: number,
@@ -253,28 +817,23 @@ function donutDepreciacion(
   rInner: number,
   pct: number,
 ): void {
-  // Fondo azul (complemento)
   pieSlice(doc, cx, cy, rOuter, 0, Math.PI * 2, COLOR.primaryLight)
-  // Porción roja (depreciación) empezando arriba (-90°)
   const startA = -Math.PI / 2
   const endA = startA + (pct / 100) * Math.PI * 2
   pieSlice(doc, cx, cy, rOuter, startA, endA, COLOR.red)
-  // Agujero blanco
   doc.setFillColor(...COLOR.white)
   doc.circle(cx, cy, rInner, "F")
-  // Borde exterior fino
   doc.setDrawColor(...COLOR.border)
   doc.setLineWidth(0.3)
   doc.circle(cx, cy, rOuter, "S")
-  // Texto central
   doc.setTextColor(...COLOR.primary)
   doc.setFont("helvetica", "bold")
-  doc.setFontSize(12)
+  doc.setFontSize(13)
   doc.text(`${pct.toFixed(2)}%`, cx, cy - 0.5, { align: "center" })
   doc.setFont("helvetica", "normal")
   doc.setFontSize(5.5)
   doc.setTextColor(...COLOR.textMuted)
-  doc.text("DEPRECIACIÓN", cx, cy + 3.5, { align: "center" })
+  doc.text("DEPRECIACIÓN", cx, cy + 3.8, { align: "center" })
   doc.text("ACUMULADA", cx, cy + 7, { align: "center" })
 }
 
@@ -292,11 +851,9 @@ function pieSlice(
   if (total <= 0) return
   const steps = Math.max(8, Math.ceil((total / (Math.PI * 2)) * 64))
   const linesArr: number[][] = []
-  // Mover del centro al primer punto del arco (delta)
   const x0 = r * Math.cos(startAngle)
   const y0 = r * Math.sin(startAngle)
   linesArr.push([x0, y0])
-  // Recorrer el arco con deltas
   let prevX = x0
   let prevY = y0
   for (let i = 1; i <= steps; i++) {
@@ -311,257 +868,12 @@ function pieSlice(
   doc.lines(linesArr, cx, cy, [1, 1], "f", true)
 }
 
-// ============================================================
-// GENERADOR PRINCIPAL
-// ============================================================
-
-export function generarPDFAvaluo(datos: DatosAvaluo): jsPDF {
-  const doc = new jsPDF({
-    orientation: "landscape",
-    unit: "mm",
-    format: "a4",
-    compress: true,
-  })
-
-  // =========================================================
-  // PÁGINA 1 — Identidad + Datos del inmueble + Radar
-  // =========================================================
-
-  drawHeader(doc, datos)
-
-  let yL = HEADER_BOTTOM
-  let yR = HEADER_BOTTOM
-
-  // ---------- COLUMNA IZQUIERDA (P1) ----------
-  // 1. DATOS GENERALES
-  yL = sectionTitle(doc, COL_L_X, yL, COL_W, "1", "Datos Generales del Inmueble")
-  const datosGenerales: Array<[string, string | null]> = [
-    ["Código Interno", datos.codigoInmueble],
-    ["Tipo de Inmueble", datos.tipoInmueble],
-    ["Operación", datos.operacion],
-    ["Dirección", datos.direccion ?? null],
-    ["Zona / Barrio", datos.zona],
-    ["Municipio", datos.municipio],
-    ["Provincia", datos.provincia],
-    ["Departamento", datos.departamento],
-    ["Código Catastral", datos.codigoCatastral],
-    ["N° de Folio Real", datos.folioReal],
-    ["Manzano", datos.manzano],
-    ["Superficie de Terreno", datos.superficieTerreno != null ? `${datos.superficieTerreno} m²` : null],
-    ["Superficie Construida", datos.superficieConstruida != null ? `${datos.superficieConstruida} m²` : null],
-    ["Año de Construcción", datos.anoConstruccion != null ? String(datos.anoConstruccion) : null],
-    ["Servicios Existentes", datos.servicios.length > 0 ? datos.servicios.join(", ") : null],
-  ]
-  yL = fichaTabla(doc, COL_L_X, yL, COL_W, datosGenerales, { lineHeight: 5.2, fontSize: 8.5 })
-  yL += 4
-
-  // 1.1 UBICACIÓN
-  yL = sectionTitle(doc, COL_L_X, yL, COL_W, "1.1", "Ubicación del Inmueble")
-  if (datos.mapaUbicacion) {
-    const mapH = 36
-    try {
-      doc.addImage(datos.mapaUbicacion, "PNG", COL_L_X, yL, COL_W, mapH, undefined, "FAST")
-    } catch {
-      doc.setFillColor(...COLOR.bgAlt)
-      doc.rect(COL_L_X, yL, COL_W, mapH, "F")
-      doc.setTextColor(...COLOR.textMuted)
-      doc.setFontSize(9)
-      doc.text("Mapa no disponible", COL_L_X + 2, yL + mapH / 2)
-    }
-    doc.setDrawColor(...COLOR.border)
-    doc.setLineWidth(0.3)
-    doc.rect(COL_L_X, yL, COL_W, mapH, "S")
-    yL += mapH + 2
-  }
-  const coordRows: Array<[string, string | null]> = [
-    ["Latitud", datos.latitud != null ? datos.latitud.toFixed(6) : null],
-    ["Longitud", datos.longitud != null ? datos.longitud.toFixed(6) : null],
-  ]
-  yL = fichaTabla(doc, COL_L_X, yL, COL_W, coordRows, { lineHeight: 5.2, fontSize: 8.5 })
-
-  // ---------- COLUMNA DERECHA (P1) ----------
-  // 5. RADAR DE EQUIPAMIENTOS
-  yR = sectionTitle(doc, COL_R_X, yR, COL_W, "5", "Radar de Equipamientos y Servicios")
-  yR = drawRadar(doc, COL_R_X, yR, COL_W, datos)
-  yR += 3
-
-  // 4. VIDA ÚTIL Y DEPRECIACIÓN (movida aquí para equilibrar la página 2)
-  yR = sectionTitle(doc, COL_R_X, yR, COL_W, "4", "Vida Útil y Depreciación")
-  yR = drawVidaUtil(doc, COL_R_X, yR, COL_W, datos)
-
-  // Footer de la página 1
-  drawPageFooter(doc, datos)
-
-  // =========================================================
-  // PÁGINA 2 — Fotografías + Valores + Listado + Mapa
-  // =========================================================
-  doc.addPage()
-  drawMiniHeader(doc, datos)
-
-  yL = HEADER_BOTTOM
-  yR = HEADER_BOTTOM
-
-  // ---------- COLUMNA IZQUIERDA (P2) ----------
-  // 2. FOTOGRAFÍAS
-  yL = sectionTitle(doc, COL_L_X, yL, COL_W, "2", "Fotografías del Inmueble")
-  yL = drawFotos(doc, datos.fotos, COL_L_X, yL, COL_W)
-  yL += 4
-
-  // 3. RESUMEN DE VALORES
-  yL = sectionTitle(doc, COL_L_X, yL, COL_W, "3", "Resumen de Valores")
-  yL = drawResumenValores(doc, COL_L_X, yL, COL_W, datos)
-
-  // ---------- COLUMNA DERECHA (P2) ----------
-  // 6. LISTADO DE EQUIPAMIENTOS
-  yR = sectionTitle(doc, COL_R_X, yR, COL_W, "6", "Listado de Equipamientos Cercanos")
-  yR = drawListadoEquipamientos(doc, COL_R_X, yR, COL_W, datos)
-  yR += 4
-
-  // 7. MAPA DE EQUIPAMIENTOS + ANÁLISIS
-  yR = sectionTitle(doc, COL_R_X, yR, COL_W, "7", "Mapa de Equipamientos")
-  drawMapaEquipamientos(doc, COL_R_X, yR, COL_W, datos)
-
-  // ---------- PIE DE P2: NOTA + FIRMA ----------
-  drawNotaYFirma(doc, datos)
-
-  // Footer de la página 2
-  drawPageFooter(doc, datos)
-
-
-  return doc
-}
-
-// ============================================================
-// COMPONENTES DE DIBUJO
-// ============================================================
-
-function drawHeader(doc: jsPDF, datos: DatosAvaluo): void {
-  // Banda superior fina dorada
-  doc.setFillColor(...COLOR.gold)
-  doc.rect(0, 0, PAGE_W, 1.2, "F")
-  // Banda principal azul
-  doc.setFillColor(...COLOR.primary)
-  doc.rect(0, 1.2, PAGE_W, 22, "F")
-
-  // Logo izquierdo
-  let cursorX = MARGIN
-  if (datos.logoIzquierdo) {
-    try {
-      doc.addImage(datos.logoIzquierdo, "PNG", cursorX, 4, 22, 16, undefined, "FAST")
-      cursorX += 24
-    } catch {
-      /* noop */
-    }
-  }
-  // Nombre empresa
-  doc.setTextColor(...COLOR.white)
-  doc.setFont("helvetica", "bold")
-  doc.setFontSize(15)
-  doc.text(datos.empresa, cursorX, 11)
-  doc.setFont("helvetica", "normal")
-  doc.setFontSize(8)
-  doc.setTextColor(...COLOR.gold)
-  doc.text(datos.subtitulo.toUpperCase(), cursorX, 16)
-
-  // Logo derecho
-  if (datos.logoDerecho) {
-    try {
-      doc.addImage(datos.logoDerecho, "PNG", PAGE_W - MARGIN - 22, 4, 22, 16, undefined, "FAST")
-    } catch {
-      /* noop */
-    }
-  }
-
-  // N° de avalúo a la derecha (antes del logo derecho o debajo)
-  doc.setTextColor(...COLOR.white)
-  doc.setFont("helvetica", "bold")
-  doc.setFontSize(9)
-  doc.text(`N° ${datos.codigo}`, PAGE_W - MARGIN - 24, 21, { align: "right" })
-
-  // ----- BARRA ADMINISTRATIVA -----
-  const adminY = 27
-  const adminRowH = 4.5
-  const adminW = COL_W * 2 + COL_GAP
-  doc.setFillColor(...COLOR.bg)
-  doc.rect(MARGIN, 25, adminW, adminRowH, "F")
-  doc.setDrawColor(...COLOR.border)
-  doc.setLineWidth(0.2)
-  doc.rect(MARGIN, 25, adminW, adminRowH, "S")
-
-  const cols = [
-    ["Fecha del Avalúo", datos.fechaElaboracion],
-    ["Solicitante", textOrDefault(datos.solicitante)],
-    ["Valuador", textOrDefault(datos.valuadorNombre)],
-    ["Registro N°", textOrDefault(datos.valuadorRegistro ?? datos.codigo)],
-  ]
-  const colWidth = adminW / cols.length
-  cols.forEach(([label, value], i) => {
-    const cx = MARGIN + i * colWidth
-    doc.setFont("helvetica", "normal")
-    doc.setFontSize(6.5)
-    doc.setTextColor(...COLOR.textMuted)
-    doc.text(label.toUpperCase(), cx + 1.5, adminY - 1.5)
-    doc.setFont("helvetica", "bold")
-    doc.setFontSize(8)
-    doc.setTextColor(...COLOR.text)
-    const txt = doc.splitTextToSize(value, colWidth - 3)
-    doc.text(txt[0] ?? "", cx + 1.5, adminY + 1.5)
-    // Separador vertical
-    if (i > 0) {
-      doc.setDrawColor(...COLOR.border)
-      doc.line(cx, 25.5, cx, 25 + adminRowH - 0.5)
-    }
-  })
-}
-
-/** Encabezado compacto para la página 2 (banda fina + identificación) */
-function drawMiniHeader(doc: jsPDF, datos: DatosAvaluo): void {
-  // Banda azul fina
-  doc.setFillColor(...COLOR.primary)
-  doc.rect(0, 0, PAGE_W, 18, "F")
-  // Banda dorada superior
-  doc.setFillColor(...COLOR.gold)
-  doc.rect(0, 18, PAGE_W, 1, "F")
-
-  // Logo izquierdo pequeño
-  let cursorX = MARGIN
-  if (datos.logoIzquierdo) {
-    try {
-      doc.addImage(datos.logoIzquierdo, "PNG", cursorX, 2, 16, 12, undefined, "FAST")
-      cursorX += 18
-    } catch {
-      /* noop */
-    }
-  }
-  doc.setTextColor(...COLOR.white)
-  doc.setFont("helvetica", "bold")
-  doc.setFontSize(11)
-  doc.text(datos.empresa, cursorX, 8)
-  doc.setFont("helvetica", "normal")
-  doc.setFontSize(7.5)
-  doc.setTextColor(...COLOR.gold)
-  doc.text("Informe de Avalúo — Continuación", cursorX, 13)
-
-  // Logo derecho pequeño
-  if (datos.logoDerecho) {
-    try {
-      doc.addImage(datos.logoDerecho, "PNG", PAGE_W - MARGIN - 16, 2, 16, 12, undefined, "FAST")
-    } catch {
-      /* noop */
-    }
-  }
-  // N° de avalúo
-  doc.setTextColor(...COLOR.white)
-  doc.setFont("helvetica", "bold")
-  doc.setFontSize(9)
-  doc.text(`N° ${datos.codigo}`, PAGE_W - MARGIN - 18, 15, { align: "right" })
-}
-
-function drawFotos(doc: jsPDF, fotos: FotoPDF[], x: number, y: number, w: number): number {
+/** Grilla de fotografías (hasta 8, 4 por fila) */
+function dibujarFotos(doc: jsPDF, fotos: FotoPDF[], x: number, y: number, w: number): number {
   if (fotos.length === 0) {
-    const ph = 28
+    const ph = 30
     doc.setFillColor(...COLOR.bgAlt)
-    doc.rect(x, y, w, ph, "F")
+    doc.roundedRect(x, y, w, ph, 2, 2, "F")
     doc.setTextColor(...COLOR.textMuted)
     doc.setFontSize(9)
     doc.setFont("helvetica", "italic")
@@ -569,7 +881,6 @@ function drawFotos(doc: jsPDF, fotos: FotoPDF[], x: number, y: number, w: number
     return y + ph
   }
 
-  // Grilla dinámica: hasta 4 por fila, hasta 2 filas (máximo 8 fotos).
   const maxPorFila = 4
   const maxFilas = 2
   const maxFotos = maxPorFila * maxFilas
@@ -577,9 +888,9 @@ function drawFotos(doc: jsPDF, fotos: FotoPDF[], x: number, y: number, w: number
   const nFilas = Math.ceil(aMostrar / maxPorFila)
   const porFila = nFilas === 1 ? aMostrar : maxPorFila
 
-  const gap = 1.5
+  const gap = 2
   const fw = (w - gap * (porFila - 1)) / porFila
-  const fh = 26 // altura fija de cada thumb
+  const fh = 30
 
   fotos.slice(0, aMostrar).forEach((f, i) => {
     const fila = Math.floor(i / porFila)
@@ -592,333 +903,522 @@ function drawFotos(doc: jsPDF, fotos: FotoPDF[], x: number, y: number, w: number
       doc.setFillColor(...COLOR.bgAlt)
       doc.rect(fx, fy, fw, fh, "F")
     }
-    // Borde discreto
     doc.setDrawColor(...COLOR.border)
     doc.setLineWidth(0.3)
     doc.rect(fx, fy, fw, fh, "S")
-    // Etiqueta "PRAL." en la primera foto si hay varias
     if (i === 0 && aMostrar > 1) {
       doc.setFillColor(...COLOR.gold)
-      doc.rect(fx, fy, 7, 3.5, "F")
+      doc.roundedRect(fx, fy + 0.6, 9, 4, 1, 1, "F")
       doc.setTextColor(...COLOR.primary)
       doc.setFont("helvetica", "bold")
       doc.setFontSize(5.5)
-      doc.text("PRAL.", fx + 3.5, fy + 2.5, { align: "center" })
+      doc.text("PRAL.", fx + 4.5, fy + 3.7, { align: "center" })
     }
   })
 
   const totalH = nFilas * fh + (nFilas - 1) * gap
-
-  // Nota si hay más fotos de las mostradas
   if (fotos.length > maxFotos) {
     doc.setTextColor(...COLOR.textMuted)
     doc.setFont("helvetica", "italic")
     doc.setFontSize(7.5)
-    doc.text(`+ ${fotos.length - maxFotos} fotografía(s) adicional(es) no mostradas`, x, y + totalH + 3.5)
+    doc.text(`+ ${fotos.length - maxFotos} fotografía(s) adicional(es)`, x, y + totalH + 3.5)
     return y + totalH + 4
   }
   return y + totalH
 }
 
-function drawResumenValores(doc: jsPDF, x: number, y: number, w: number, d: DatosAvaluo): number {
-  type Row = { concepto: string; valor: number | null; destacado?: boolean; positivo?: boolean; negativo?: boolean; subt?: string }
-  const rows: Row[] = [
-    { concepto: "Valor del Terreno", valor: d.valorTerreno, positivo: true },
-    { concepto: "Construcción (Reposición)", valor: d.valorReposicionTotal },
-    { concepto: "Depreciación", valor: d.depreciacionTotal, negativo: true },
-    { concepto: "Valor Neto de Construcción", valor: d.valorNetoConstruccion },
-    { concepto: "VALOR COMERCIAL TOTAL", valor: d.valorComercial, destacado: true },
-  ]
-  if (d.valorVentaRapida != null) rows.push({ concepto: "Valor de Venta Rápida", valor: d.valorVentaRapida, subt: "USD" })
-  if (d.valorAlquiler != null) rows.push({ concepto: "Valor de Alquiler Mensual", valor: d.valorAlquiler, subt: "USD/mes" })
-  if (d.valorCapitalComercial != null) rows.push({ concepto: "Valor de Capital Comercial", valor: d.valorCapitalComercial })
+/** Listado de equipamientos con badges numerados (mismo estilo que el mapa) */
+function dibujarListadoEquipamientos(doc: jsPDF, x: number, y: number, w: number, d: DatosAvaluo): number {
+  const items = d.equipamientos.slice(0, 14)
+  if (items.length === 0) {
+    doc.setFillColor(...COLOR.bgAlt)
+    doc.roundedRect(x, y - 2, w, 10, 2, 2, "F")
+    doc.setTextColor(...COLOR.textMuted)
+    doc.setFontSize(8)
+    doc.setFont("helvetica", "italic")
+    doc.text("No se registran equipamientos cercanos", x + w / 2, y + 3.5, { align: "center" })
+    return y + 10
+  }
 
-  const lh = 6
+  // Columnas calculadas (evita solapes): badge | tipo | nombre | dirección | dist
+  const colNum = 9
+  const colTipo = w * 0.18
+  const colNomX = x + colNum + colTipo
+  const colNom = w * 0.34
+  const colDirX = colNomX + colNom + 2
+  const colDir = w - colNum - colTipo - colNom - 13
+  const lh = 6.4
 
-  rows.forEach((r, i) => {
+  items.forEach((e, i) => {
     const ry = y + i * lh
-    if (r.destacado) {
-      doc.setFillColor(...COLOR.primary)
-      doc.rect(x, ry - 4.5, w, lh + 0.5, "F")
-      doc.setTextColor(...COLOR.gold)
-      doc.setFont("helvetica", "bold")
-      doc.setFontSize(9)
-      doc.text(r.concepto, x + 2, ry)
-      doc.setFontSize(12)
-      doc.setTextColor(...COLOR.white)
-      doc.text(money(r.valor), x + w - 2, ry, { align: "right" })
-    } else {
-      if (i % 2 === 0) {
-        doc.setFillColor(...COLOR.bg)
-        doc.rect(x, ry - 4.5, w, lh, "F")
-      }
-      doc.setFont("helvetica", "normal")
-      doc.setFontSize(8.5)
-      doc.setTextColor(...COLOR.textMuted)
-      doc.text(r.concepto + (r.subt ? ` (${r.subt})` : ""), x + 2, ry)
-      doc.setFont("helvetica", "bold")
-      doc.setFontSize(9.5)
-      if (r.positivo) doc.setTextColor(...COLOR.green)
-      else if (r.negativo) doc.setTextColor(...COLOR.red)
-      else doc.setTextColor(...COLOR.text)
-      doc.text(money(r.valor), x + w - 2, ry, { align: "right" })
+    if (i % 2 === 0) {
+      doc.setFillColor(...COLOR.bg)
+      doc.rect(x, ry - 3.4, w, lh, "F")
     }
+    // Badge cuadrado redondeado con el número (réplica del pin del mapa)
+    const colorHex = COLOR_TIPO_EQUIPAMIENTO[e.tipo] ?? "#475569"
+    const rgb = hexToRgb(colorHex)
+    doc.setFillColor(rgb[0], rgb[1], rgb[2])
+    doc.roundedRect(x, ry - 3, 6.4, 6.4, 1.4, 1.4, "F")
+    doc.setTextColor(...COLOR.white)
+    doc.setFont("helvetica", "bold")
+    doc.setFontSize(7)
+    doc.text(String(i + 1), x + 3.2, ry + 1.2, { align: "center" })
+
+    doc.setFont("helvetica", "normal")
+    doc.setFontSize(7.6)
+    doc.setTextColor(...COLOR.textMuted)
+    doc.text(recortar(doc, EQUIP_LABEL[e.tipo] ?? e.tipo, colTipo - 2), x + colNum, ry)
+    doc.setTextColor(...COLOR.text)
+    doc.setFont("helvetica", "bold")
+    doc.text(recortar(doc, e.nombre, colNom - 2), colNomX, ry)
+    doc.setFont("helvetica", "normal")
+    doc.setTextColor(...COLOR.textMuted)
+    doc.text(recortar(doc, textOrDefault(e.direccion), colDir), colDirX, ry)
+    doc.setFont("helvetica", "bold")
+    doc.setTextColor(...COLOR.primaryLight)
+    doc.text(`${e.distancia} m`, x + w, ry, { align: "right" })
   })
 
-  // Borde
   doc.setDrawColor(...COLOR.border)
-  doc.setLineWidth(0.3)
-  doc.rect(x, y - 4.5, w, rows.length * lh, "S")
-  return y + rows.length * lh
+  doc.setLineWidth(0.25)
+  doc.rect(x, y - 4, w, items.length * lh + 1, "S")
+  if (d.equipamientos.length > items.length) {
+    doc.setTextColor(...COLOR.textMuted)
+    doc.setFont("helvetica", "italic")
+    doc.setFontSize(7)
+    doc.text(
+      `+ ${d.equipamientos.length - items.length} equipamiento(s) adicionales en el mapa y el radar`,
+      x,
+      y + items.length * lh + 2,
+    )
+  }
+  return y + items.length * lh
 }
 
-function drawVidaUtil(doc: jsPDF, x: number, y: number, w: number, d: DatosAvaluo): number {
-  // Lado izquierdo: datos; lado derecho: donut
-  const dataW = w * 0.62
-  const donutCx = x + dataW + (w - dataW) / 2
-  const donutCy = y + 13
-  const donutR = 12
-
-  // Donut
-  donutDepreciacion(doc, donutCx, donutCy, donutR, donutR * 0.55, d.porcentajeDepreciacion)
-
-  // Datos (izquierda)
-  const vidaRows: Array<[string, string | null]> = [
-    ["Vida Útil Total", `${d.vidaUtilTotal} años`],
-    ["Año de Construcción", d.anoConstruccion != null ? String(d.anoConstruccion) : "—"],
-    ["Años Transcurridos", `${d.anosTranscurridos} años`],
-    ["Vida Útil Restante", `${d.vidaUtilRestante} años`],
-  ]
-  let yy = fichaTabla(doc, x, y, dataW, vidaRows, { lineHeight: 5, fontSize: 8 })
-  // Fila extra de % con color
-  yy += 1
-  doc.setFont("helvetica", "bold")
-  doc.setFontSize(8)
-  doc.setTextColor(...COLOR.textMuted)
-  doc.text("% Depreciación", x + 2, yy)
-  doc.setTextColor(...COLOR.red)
-  doc.setFontSize(9.5)
-  doc.text(`${d.porcentajeDepreciacion.toFixed(2)}%`, x + dataW - 2, yy, { align: "right" })
-
-  return Math.max(yy + 2, donutCy + donutR + 2)
-}
-
-function drawRadar(doc: jsPDF, x: number, y: number, w: number, d: DatosAvaluo): number {
-  // Mapa radar (75mm — deja espacio para la leyenda y la sección de Vida Útil debajo)
-  const mapH = 75
-  if (d.mapaRadar) {
+/** Dibuja un mapa satelital a página completa, centrado y enmarcado.
+ *  Devuelve el rectángulo dibujado para poder superponer marcadores. */
+function dibujarMapaFull(doc: jsPDF, imagen: string | undefined, y: number): { x: number; y: number; w: number; h: number } {
+  const x = (PAGE_W - MAPA_FULL_W) / 2
+  if (imagen) {
     try {
-      doc.addImage(d.mapaRadar, "PNG", x, y, w, mapH, undefined, "FAST")
+      doc.addImage(imagen, "PNG", x, y, MAPA_FULL_W, MAPA_FULL_H, undefined, "FAST")
     } catch {
-      doc.setFillColor(...COLOR.bgAlt)
-      doc.rect(x, y, w, mapH, "F")
+      mapaPlaceholder(doc, x, y, "Mapa no disponible")
     }
   } else {
-    doc.setFillColor(...COLOR.bgAlt)
-    doc.rect(x, y, w, mapH, "F")
-    doc.setTextColor(...COLOR.textMuted)
-    doc.setFontSize(10)
-    doc.setFont("helvetica", "italic")
-    doc.text("Radar no disponible (coordenadas o equipamientos faltantes)", x + w / 2, y + mapH / 2, {
-      align: "center",
-    })
+    mapaPlaceholder(doc, x, y, "Captura no disponible (coordenadas o datos faltantes)")
   }
-  // Borde
-  doc.setDrawColor(...COLOR.border)
-  doc.setLineWidth(0.3)
-  doc.rect(x, y, w, mapH, "S")
-
-  // Leyenda compacta en 3 columnas debajo del radar
-  let ly = y + mapH + 3
-  doc.setFillColor(...COLOR.primary)
-  doc.rect(x, ly - 3.5, w, 5, "F")
-  doc.setFont("helvetica", "bold")
-  doc.setFontSize(8)
-  doc.setTextColor(...COLOR.white)
-  doc.text("LEYENDA", x + 2, ly)
-  doc.text(`RADIO: ${d.radioAnalisis} m`, x + w - 2, ly, { align: "right" })
-  ly += 4
-
-  const tipos = Object.keys(EQUIP_LABEL)
-  const nCols = 3
-  const rowsPerCol = Math.ceil(tipos.length / nCols) // 4 filas
-  const subColW = w / nCols
-  doc.setFontSize(7)
-  tipos.slice(0, 12).forEach((t, i) => {
-    const col = Math.floor(i / rowsPerCol)
-    const row = i % rowsPerCol
-    const lx = x + col * subColW
-    const lyy = ly + row * 4
-    const colorHex = COLOR_TIPO_EQUIPAMIENTO[t] ?? "#475569"
-    const rgb = hexToRgb(colorHex)
-    // Pin pequeño blanco con borde de color (mismo estilo que en el mapa)
-    doc.setFillColor(...COLOR.white)
-    doc.circle(lx + 1.5, lyy - 1, 1.3, "F")
-    doc.setDrawColor(rgb[0], rgb[1], rgb[2])
-    doc.setLineWidth(0.5)
-    doc.circle(lx + 1.5, lyy - 1, 1.3, "S")
-    doc.setFont("helvetica", "normal")
-    doc.setTextColor(...COLOR.text)
-    doc.text(EQUIP_LABEL[t], lx + 3.5, lyy)
-  })
-  ly += rowsPerCol * 4 + 1
-
-  // Inmueble
-  doc.setFillColor(...COLOR.gold)
-  doc.circle(x + 1.5, ly - 1, 1.5, "F")
-  doc.setDrawColor(...COLOR.white)
-  doc.setLineWidth(0.4)
-  doc.circle(x + 1.5, ly - 1, 1.5, "S")
-  doc.setTextColor(...COLOR.text)
-  doc.setFont("helvetica", "bold")
-  doc.setFontSize(7.5)
-  doc.text("INMUEBLE", x + 3.5, ly)
-
-  return ly + 2
+  doc.setDrawColor(...COLOR.primary)
+  doc.setLineWidth(0.5)
+  doc.rect(x, y, MAPA_FULL_W, MAPA_FULL_H, "S")
+  return { x, y, w: MAPA_FULL_W, h: MAPA_FULL_H }
 }
 
-function drawListadoEquipamientos(
+// ---- Proyección y marcadores vectoriales sobre los mapas ----
+
+/** Zoom de captura de cada mapa (debe coincidir con los componentes de captura) */
+const ZOOM_UBICACION = 17
+const ZOOM_ENTORNO = 15
+/** Dimensiones del lienzo de captura de los mapas (px) */
+const CANVAS_W = 1100
+
+/** Proyección Web Mercator (idéntica a la de Leaflet): lat/lng → px globales */
+function proyectarMercator(lat: number, lng: number, zoom: number): { x: number; y: number } {
+  const escala = 256 * Math.pow(2, zoom)
+  const x = ((lng + 180) / 360) * escala
+  const sinLat = Math.sin((lat * Math.PI) / 180)
+  const y = (0.5 - Math.log((1 + sinLat) / (1 - sinLat)) / (4 * Math.PI)) * escala
+  return { x, y }
+}
+
+/** Metros reales que representa cada píxel del lienzo a un zoom y latitud */
+function metrosPorPixel(lat: number, zoom: number): number {
+  return (40075016.686 * Math.cos((lat * Math.PI) / 180)) / (Math.pow(2, zoom) * 256)
+}
+
+interface PosicionMapa {
+  centro: { x: number; y: number }
+  puntos: Array<{ x: number; y: number; rgb: [number, number, number] }>
+}
+
+/** Calcula posiciones en mm dentro del mapa: centro + puntos de equipamientos */
+function calcularPosicionesMapa(
+  rect: { x: number; y: number; w: number; h: number },
+  centroLat: number,
+  centroLng: number,
+  zoom: number,
+  d: DatosAvaluo,
+): PosicionMapa {
+  const mmPerPx = rect.w / CANVAS_W
+  const c = proyectarMercator(centroLat, centroLng, zoom)
+  const aMm = (lat: number, lng: number): { x: number; y: number } | null => {
+    const p = proyectarMercator(lat, lng, zoom)
+    const mx = rect.x + rect.w / 2 + (p.x - c.x) * mmPerPx
+    // Eje Y de Mercator y del PDF crecen hacia abajo: suma directa
+    const my = rect.y + rect.h / 2 + (p.y - c.y) * mmPerPx
+    // Fuera del mapa (con margen) → no dibujar
+    if (mx < rect.x + 3 || mx > rect.x + rect.w - 3) return null
+    if (my < rect.y + 3 || my > rect.y + rect.h - 3) return null
+    return { x: mx, y: my }
+  }
+  const puntos: Array<{ x: number; y: number; rgb: [number, number, number] }> = []
+  d.equipamientos.slice(0, 30).forEach((e) => {
+    const pos = aMm(e.lat, e.lng)
+    if (!pos) return
+    puntos.push({ ...pos, rgb: hexToRgb(COLOR_TIPO_EQUIPAMIENTO[e.tipo] ?? "#475569") })
+  })
+  const centroMm = aMm(centroLat, centroLng)
+  return { centro: centroMm ?? { x: rect.x + rect.w / 2, y: rect.y + rect.h / 2 }, puntos }
+}
+
+/** Dibuja los puntos de equipamientos + inmueble (vectores del PDF) */
+function dibujarMarcadoresMapa(doc: jsPDF, pos: PosicionMapa, rect: { x: number; w: number }): void {
+  pos.puntos.forEach((p) => {
+    doc.setFillColor(p.rgb[0], p.rgb[1], p.rgb[2])
+    doc.circle(p.x, p.y, 0.95, "F")
+    doc.setDrawColor(0, 0, 0)
+    doc.setLineWidth(0.3)
+    doc.circle(p.x, p.y, 0.95, "S")
+  })
+
+  // Punto dorado del inmueble (borde negro fino) + etiqueta discreta
+  const c = pos.centro
+  doc.setFillColor(...COLOR.gold)
+  doc.circle(c.x, c.y, 1.5, "F")
+  doc.setDrawColor(0, 0, 0)
+  doc.setLineWidth(0.3)
+  doc.circle(c.x, c.y, 1.5, "S")
+
+  const etiquetaDerecha = c.x + 4 + 14 <= rect.x + rect.w - 2
+  const ex = etiquetaDerecha ? c.x + 4 : c.x - 18
+  doc.setFillColor(...COLOR.white)
+  doc.setDrawColor(...COLOR.primary)
+  doc.setLineWidth(0.3)
+  doc.roundedRect(ex, c.y - 2, 14, 4, 0.8, 0.8, "FD")
+  doc.setTextColor(...COLOR.primary)
+  doc.setFont("helvetica", "bold")
+  doc.setFontSize(4.5)
+  doc.text("INMUEBLE", ex + 7, c.y + 0.4, { align: "center" })
+}
+
+/** Anillos concéntricos del radar (vectores del PDF, recortados al mapa) */
+function dibujarAnillosRadar(
+  doc: jsPDF,
+  rect: { x: number; y: number; w: number; h: number },
+  centro: { x: number; y: number },
+  centroLat: number,
+  radioAnalisis: number,
+): void {
+  const escala = radioAnalisis >= 1000 ? 1 : radioAnalisis / 1000
+  const anillos: Array<{ m: number; c: [number, number, number] }> = [
+    { m: 250 * escala, c: [34, 197, 94] },
+    { m: 500 * escala, c: [234, 179, 8] },
+    { m: 750 * escala, c: [249, 115, 22] },
+    { m: 1000 * escala, c: [220, 38, 38] },
+  ]
+  const mpp = metrosPorPixel(centroLat, ZOOM_ENTORNO) // m por px del lienzo
+  const pxMm = rect.w / CANVAS_W
+
+  doc.saveGraphicsState()
+  doc.rect(rect.x - 0.3, rect.y - 0.3, rect.w + 0.6, rect.h + 0.6)
+  doc.clip()
+  anillos.forEach((a, i) => {
+    const rMm = (a.m / mpp) * pxMm
+    doc.setDrawColor(a.c[0], a.c[1], a.c[2])
+    doc.setLineWidth(0.55)
+    doc.setLineDashPattern(i % 2 === 0 ? [2, 1.4] : [], 0)
+    doc.circle(centro.x, centro.y, rMm, "S")
+  })
+  doc.setLineDashPattern([], 0)
+  doc.restoreGraphicsState()
+}
+
+/** Líneas guía punteadas del inmueble a los 8 equipamientos más cercanos */
+function dibujarLineasGuia(doc: jsPDF, centro: { x: number; y: number }, pos: PosicionMapa): void {
+  doc.saveGraphicsState()
+  doc.setDrawColor(...COLOR.white)
+  doc.setLineWidth(0.22)
+  doc.setLineDashPattern([1.1, 1.1], 0)
+  pos.puntos.slice(0, 8).forEach((p) => {
+    doc.line(centro.x, centro.y, p.x, p.y)
+  })
+  doc.setLineDashPattern([], 0)
+  doc.restoreGraphicsState()
+}
+
+function mapaPlaceholder(doc: jsPDF, x: number, y: number, msg: string): void {
+  doc.setFillColor(...COLOR.bgAlt)
+  doc.rect(x, y, MAPA_FULL_W, MAPA_FULL_H, "F")
+  doc.setTextColor(...COLOR.textMuted)
+  doc.setFontSize(12)
+  doc.setFont("helvetica", "italic")
+  doc.text(msg, x + MAPA_FULL_W / 2, y + MAPA_FULL_H / 2, { align: "center" })
+}
+
+/** Barra navy bajo el mapa de ubicación: dirección + zona + coordenadas */
+function dibujarBarraCoordenadas(doc: jsPDF, y: number, d: DatosAvaluo): void {
+  const h = 10
+  doc.setFillColor(...COLOR.primary)
+  doc.roundedRect(MARGIN, y, FULL_W, h, 1.5, 1.5, "F")
+  const celdas: Array<[string, string]> = [
+    ["DIRECCIÓN", textOrDefault(d.direccion)],
+    ["ZONA", textOrDefault(d.zona)],
+    ["MUNICIPIO", textOrDefault(d.municipio)],
+    ["LATITUD", d.latitud != null ? d.latitud.toFixed(6) : "—"],
+    ["LONGITUD", d.longitud != null ? d.longitud.toFixed(6) : "—"],
+  ]
+  const cw = FULL_W / celdas.length
+  celdas.forEach(([lab, val], i) => {
+    const cx = MARGIN + i * cw
+    doc.setTextColor(...COLOR.gold)
+    doc.setFont("helvetica", "bold")
+    doc.setFontSize(6)
+    doc.text(lab, cx + 4, y + 3.8)
+    doc.setTextColor(...COLOR.white)
+    doc.setFont("helvetica", "normal")
+    doc.setFontSize(8)
+    doc.text(recortar(doc, val, cw - 8), cx + 4, y + 7.8)
+    if (i > 0) {
+      doc.setDrawColor(...COLOR.gold)
+      doc.setLineWidth(0.2)
+      doc.line(cx, y + 2, cx, y + h - 2)
+    }
+  })
+}
+
+/** Leyenda a ancho completo: badges en 2 filas (6 + 5) + inmueble */
+function dibujarLeyendaEquipamientos(doc: jsPDF, y: number, d: DatosAvaluo): void {
+  const h = 17
+  doc.setFillColor(...COLOR.primary)
+  doc.roundedRect(MARGIN, y, FULL_W, h, 1.5, 1.5, "F")
+
+  const tipos = Object.keys(EQUIP_LABEL).slice(0, 11)
+  const fila1 = tipos.slice(0, 6)
+  const fila2 = tipos.slice(6)
+
+  const dibujarBadge = (t: string, lx: number, ly: number): number => {
+    const colorHex = COLOR_TIPO_EQUIPAMIENTO[t] ?? "#475569"
+    const rgb = hexToRgb(colorHex)
+    doc.setFont("helvetica", "normal")
+    doc.setFontSize(6.8)
+    const labelW = doc.getTextWidth(EQUIP_LABEL[t])
+    if (lx + 6.8 + labelW > MARGIN + FULL_W - 88) return 0 // no invade el bloque INMUEBLE
+    doc.setFillColor(rgb[0], rgb[1], rgb[2])
+    doc.roundedRect(lx, ly, 5.2, 5.2, 1.2, 1.2, "F")
+    doc.setDrawColor(...COLOR.white)
+    doc.setLineWidth(0.35)
+    doc.roundedRect(lx, ly, 5.2, 5.2, 1.2, 1.2, "S")
+    doc.setTextColor(...COLOR.white)
+    doc.text(EQUIP_LABEL[t], lx + 6.8, ly + 4)
+    return 6.8 + labelW + 4
+  }
+
+  // Fila 1 y fila 2 alineadas a la izquierda
+  let lx = MARGIN + 4
+  fila1.forEach((t) => {
+    lx += dibujarBadge(t, lx, y + 3) - 0
+  })
+  lx = MARGIN + 4
+  fila2.forEach((t) => {
+    lx += dibujarBadge(t, lx, y + 9.6)
+  })
+
+  // Inmueble a la derecha (centrado verticalmente)
+  const ix = MARGIN + FULL_W - 80
+  doc.setFillColor(...COLOR.gold)
+  doc.roundedRect(ix, y + 5.6, 6.2, 6.2, 1.3, 1.3, "F")
+  doc.setTextColor(...COLOR.white)
+  doc.setFont("helvetica", "bold")
+  doc.setFontSize(7.2)
+  doc.text("INMUEBLE", ix + 9, y + 10)
+
+  // Total identificado (esquina)
+  doc.setTextColor(...COLOR.gold)
+  doc.setFontSize(6.5)
+  doc.text(`${d.equipamientos.length} IDENTIFICADOS`, MARGIN + FULL_W - 4, y + 3.6, { align: "right" })
+}
+
+/** Banda de análisis de entorno bajo el mapa de equipamientos */
+function dibujarBandaAnalisis(doc: jsPDF, y: number, d: DatosAvaluo): void {
+  doc.setFont("helvetica", "normal")
+  doc.setFontSize(8.2)
+  const maxW = FULL_W - 118
+  let lineas = doc.splitTextToSize(d.analisisEntorno, maxW)
+  if (lineas.length > 2) {
+    lineas = lineas.slice(0, 2)
+    lineas[1] = lineas[1].replace(/\s+\S*$/, "") + "…"
+  }
+  const h = Math.max(13, 8 + lineas.length * 4.4)
+
+  // Pestaña dorada con título
+  doc.setFillColor(...COLOR.gold)
+  doc.roundedRect(MARGIN, y, 104, h, 1.5, 1.5, "F")
+  doc.setTextColor(...COLOR.primary)
+  doc.setFont("helvetica", "bold")
+  doc.setFontSize(9.5)
+  doc.text("ANÁLISIS DE ENTORNO", MARGIN + 52, y + h / 2 + 1, { align: "center" })
+
+  // Caja del texto
+  const tx = MARGIN + 108
+  doc.setFillColor(...COLOR.bg)
+  doc.roundedRect(tx, y, FULL_W - 108, h, 1.5, 1.5, "F")
+  doc.setTextColor(...COLOR.text)
+  doc.setFont("helvetica", "normal")
+  doc.setFontSize(8.2)
+  lineas.forEach((l: string, i: number) => {
+    doc.text(l, tx + 5, y + 6 + i * 4.4)
+  })
+  doc.setFont("helvetica", "italic")
+  doc.setFontSize(7)
+  doc.setTextColor(...COLOR.textMuted)
+  doc.text(
+    `${d.equipamientos.length} equipamientos identificados dentro del radio de análisis`,
+    tx + 5,
+    y + h - 2.5,
+  )
+}
+
+/** Sección 11: checklist de documentación del expediente (presentes y pendientes) */
+function dibujarDocumentacionExpediente(
   doc: jsPDF,
   x: number,
   y: number,
   w: number,
-  d: DatosAvaluo,
+  documentos: DocumentoExpedientePDF[],
 ): number {
-  const items = d.equipamientos.slice(0, 10)
-  if (items.length === 0) {
-    doc.setFillColor(...COLOR.bgAlt)
-    doc.rect(x, y - 3, w, 8, "F")
-    doc.setTextColor(...COLOR.textMuted)
-    doc.setFontSize(7.5)
-    doc.setFont("helvetica", "italic")
-    doc.text("No se registran equipamientos cercanos", x + w / 2, y + 1, { align: "center" })
-    return y + 5
-  }
+  const nTotal = TIPOS_DOCUMENTO_EXPEDIENTE.length
+  const nPres = TIPOS_DOCUMENTO_EXPEDIENTE.filter((t) =>
+    documentos.some((d) => d.tipo === t.tipo),
+  ).length
 
-  // Encabezado de tabla
-  const colNumW = w * 0.07
-  const colTipoW = w * 0.20
-  const colNombreW = w * 0.36
-  const colDirW = w * 0.27
-  const headerH = 5
+  // ----- Barra resumen -----
+  const nAnexos = documentos.filter((d) => d.anexo != null).length
+  doc.setFont("helvetica", "bold")
+  doc.setFontSize(9)
+  doc.setTextColor(...COLOR.primary)
+  const resumen =
+    `Documentación presentada: ${nPres} de ${nTotal} tipos requeridos` +
+    (nAnexos > 0 ? `  ·  ${nAnexos} archivo(s) adjunto(s) como anexo(s) al final` : "")
+  doc.text(resumen, x, y)
+
+  // Cuadritos de estado (uno por tipo, a la derecha)
+  const sq = 3.2
+  const sqGap = 1.5
+  let sqX = x + w - (nTotal * sq + (nTotal - 1) * sqGap)
+  TIPOS_DOCUMENTO_EXPEDIENTE.forEach((t) => {
+    const presente = documentos.some((d) => d.tipo === t.tipo)
+    doc.setFillColor(...(presente ? COLOR.green : COLOR.bgAlt))
+    doc.rect(sqX, y - 3, sq, sq, "F")
+    doc.setDrawColor(
+      presente ? COLOR.green[0] : COLOR.border[0],
+      presente ? COLOR.green[1] : COLOR.border[1],
+      presente ? COLOR.green[2] : COLOR.border[2],
+    )
+    doc.setLineWidth(0.2)
+    doc.rect(sqX, y - 3, sq, sq, "S")
+    sqX += sq + sqGap
+  })
+
+  const ty = y + 5
+
+  // ----- Tabla checklist -----
+  const lh = 7
+  const headerH = 5.5
+  const colTipoW = w * 0.16
+  const colEstadoW = w * 0.13
+  const colCantW = w * 0.08
+  const colArchX = x + colTipoW + colEstadoW + colCantW
+  const colArchW = w - colTipoW - colEstadoW - colCantW
+
+  // Encabezado
   doc.setFillColor(...COLOR.primary)
-  doc.rect(x, y - 4, w, headerH, "F")
+  doc.rect(x, ty - 4, w, headerH, "F")
   doc.setTextColor(...COLOR.white)
   doc.setFont("helvetica", "bold")
   doc.setFontSize(8)
-  doc.text("#", x + colNumW / 2, y - 0.8, { align: "center" })
-  doc.text("TIPO", x + colNumW + 1, y - 0.8)
-  doc.text("NOMBRE", x + colNumW + colTipoW + 1, y - 0.8)
-  doc.text("DIRECCIÓN", x + colNumW + colTipoW + colNombreW + 1, y - 0.8)
-  doc.text("DIST.", x + w - 1, y - 0.8, { align: "right" })
+  doc.text("TIPO DE DOCUMENTO", x + 2, ty - 0.8)
+  doc.text("ESTADO", x + colTipoW + 2, ty - 0.8)
+  doc.text("CANT.", x + colTipoW + colEstadoW + colCantW / 2, ty - 0.8, { align: "center" })
+  doc.text("ARCHIVO(S) ADJUNTO(S)", colArchX + 2, ty - 0.8)
 
-  const lh = 5.5
-  let yy = y + headerH - 4 + lh
-  items.forEach((e, i) => {
-    const numero = i + 1
+  let yy = ty + headerH - 4 + lh
+  TIPOS_DOCUMENTO_EXPEDIENTE.forEach((t, i) => {
+    const docs = documentos.filter((d) => d.tipo === t.tipo)
+    const presente = docs.length > 0
+    const estadoColor = presente ? COLOR.green : COLOR.gold
+
     if (i % 2 === 0) {
       doc.setFillColor(...COLOR.bg)
-      doc.rect(x, yy - 4, w, lh, "F")
+      doc.rect(x, yy - 4.5, w, lh, "F")
     }
-    // Pin numerado (mismo estilo que en el mapa)
-    const colorHex = COLOR_TIPO_EQUIPAMIENTO[e.tipo] ?? "#475569"
-    const rgb = hexToRgb(colorHex)
-    doc.setFillColor(...COLOR.white)
-    doc.circle(x + colNumW / 2, yy - 1.5, 1.8, "F")
-    doc.setDrawColor(rgb[0], rgb[1], rgb[2])
-    doc.setLineWidth(0.5)
-    doc.circle(x + colNumW / 2, yy - 1.5, 1.8, "S")
-    doc.setTextColor(rgb[0], rgb[1], rgb[2])
-    doc.setFont("helvetica", "bold")
-    doc.setFontSize(7)
-    doc.text(String(numero), x + colNumW / 2, yy - 0.3, { align: "center" })
 
+    // Tipo: punto de color + etiqueta
+    doc.setFillColor(...estadoColor)
+    doc.circle(x + 2.4, yy - 1.5, 1.3, "F")
+    doc.setFont("helvetica", "bold")
+    doc.setFontSize(8)
+    doc.setTextColor(...COLOR.text)
+    doc.text(t.label, x + 5.2, yy)
+
+    // Estado: píldora PRESENTE / PENDIENTE
+    const pillW = 20
+    const pillH = 4.8
+    const pillX = x + colTipoW + 1.5
+    const pillY = yy - pillH + 0.6
+    doc.setFillColor(...estadoColor)
+    doc.roundedRect(pillX, pillY, pillW, pillH, 1.5, 1.5, "F")
+    doc.setTextColor(...COLOR.white)
+    doc.setFont("helvetica", "bold")
+    doc.setFontSize(6.5)
+    doc.text(presente ? "PRESENTE" : "PENDIENTE", pillX + pillW / 2, pillY + 3.3, {
+      align: "center",
+    })
+
+    // Cantidad
+    doc.setFont("helvetica", "bold")
+    doc.setFontSize(8)
+    doc.setTextColor(...COLOR.text)
+    doc.text(String(docs.length), x + colTipoW + colEstadoW + colCantW / 2, yy, {
+      align: "center",
+    })
+
+    // Archivos (una sola línea por documento, recortada con elipsis)
     doc.setFont("helvetica", "normal")
     doc.setFontSize(7.5)
     doc.setTextColor(...COLOR.textMuted)
-    doc.text(EQUIP_LABEL[e.tipo] ?? e.tipo, x + colNumW + 1, yy, { maxWidth: colTipoW - 2 })
-    doc.setTextColor(...COLOR.text)
-    doc.setFont("helvetica", "bold")
-    doc.text(e.nombre, x + colNumW + colTipoW + 1, yy, { maxWidth: colNombreW - 2 })
-    doc.setFont("helvetica", "normal")
-    doc.setTextColor(...COLOR.textMuted)
-    doc.text(textOrDefault(e.direccion), x + colNumW + colTipoW + colNombreW + 1, yy, {
-      maxWidth: colDirW - 2,
-    })
-    doc.setFont("helvetica", "bold")
-    doc.setTextColor(...COLOR.primaryLight)
-    doc.text(`${e.distancia} m`, x + w - 1, yy, { align: "right" })
+    if (!presente) {
+      doc.setFont("helvetica", "italic")
+      doc.text("No presentado", colArchX + 2, yy)
+    } else {
+      const refs = docs
+        .map((d) => d.nombreArchivo + (d.anexo != null ? ` (Anexo ${d.anexo})` : ""))
+        .slice(0, 3)
+        .join("  ·  ")
+      const extra = docs.length > 3 ? `  (+${docs.length - 3} más)` : ""
+      doc.text(recortar(doc, refs + extra, colArchW - 3), colArchX + 2, yy)
+    }
+
     yy += lh
   })
 
-  // Borde
+  // Borde exterior de la tabla
   doc.setDrawColor(...COLOR.border)
   doc.setLineWidth(0.3)
-  doc.rect(x, y - 4, w, yy - y + 4 - lh + 4, "S")
+  doc.rect(x, ty - 4, w, headerH + TIPOS_DOCUMENTO_EXPEDIENTE.length * lh, "S")
+
   return yy
 }
 
-function drawMapaEquipamientos(doc: jsPDF, x: number, y: number, w: number, d: DatosAvaluo): number {
-  // Mapa a la izquierda (62%), análisis a la derecha (38%)
-  const mapW = w * 0.62
-  const analisisX = x + mapW + 2
-  const analisisW = w - mapW - 2
-  const mapH = 48
-
-  if (d.mapaEquipamientos) {
-    try {
-      doc.addImage(d.mapaEquipamientos, "PNG", x, y, mapW, mapH, undefined, "FAST")
-    } catch {
-      doc.setFillColor(...COLOR.bgAlt)
-      doc.rect(x, y, mapW, mapH, "F")
-    }
-  } else {
-    doc.setFillColor(...COLOR.bgAlt)
-    doc.rect(x, y, mapW, mapH, "F")
-    doc.setTextColor(...COLOR.textMuted)
-    doc.setFontSize(9)
-    doc.setFont("helvetica", "italic")
-    doc.text("Captura no disponible", x + mapW / 2, y + mapH / 2, { align: "center" })
-  }
-  doc.setDrawColor(...COLOR.border)
-  doc.setLineWidth(0.3)
-  doc.rect(x, y, mapW, mapH, "S")
-
-  // Caja de análisis del entorno
-  doc.setFillColor(...COLOR.bg)
-  doc.rect(analisisX, y, analisisW, mapH, "F")
-  doc.setDrawColor(...COLOR.border)
-  doc.rect(analisisX, y, analisisW, mapH, "S")
-  // Título
-  doc.setFillColor(...COLOR.primary)
-  doc.rect(analisisX, y, analisisW, 5.5, "F")
-  doc.setTextColor(...COLOR.white)
-  doc.setFont("helvetica", "bold")
-  doc.setFontSize(8)
-  doc.text("ANÁLISIS DE ENTORNO", analisisX + analisisW / 2, y + 3.7, { align: "center" })
-  // Texto del análisis
-  doc.setTextColor(...COLOR.text)
-  doc.setFont("helvetica", "normal")
-  doc.setFontSize(7.5)
-  const txt = doc.splitTextToSize(d.analisisEntorno, analisisW - 3)
-  doc.text(txt, analisisX + 1.5, y + 9, { lineHeightFactor: 1.2 })
-
-  return y + mapH
-}
-
-// ============================================================
-// COMPONENTES DE DIBUJO — PIE, FIRMA Y SELLOS
-// ============================================================
-
-function drawNotaYFirma(doc: jsPDF, datos: DatosAvaluo): void {
+/** Nota final + firma del valuador */
+function dibujarNotaYFirma(doc: jsPDF, datos: DatosAvaluo): void {
   const y = PAGE_H - 30
-  const w = COL_W * 2 + COL_GAP
   doc.setDrawColor(...COLOR.border)
   doc.setLineWidth(0.3)
-  doc.line(MARGIN, y, MARGIN + w, y)
+  doc.line(MARGIN, y, MARGIN + FULL_W, y)
 
   // NOTA (izquierda, 60%)
-  const notaW = w * 0.6
+  const notaW = FULL_W * 0.6
   doc.setTextColor(...COLOR.primary)
   doc.setFont("helvetica", "bold")
   doc.setFontSize(7.5)
@@ -936,7 +1436,7 @@ function drawNotaYFirma(doc: jsPDF, datos: DatosAvaluo): void {
 
   // FIRMA (derecha, 40%)
   const firmaX = MARGIN + notaW + 4
-  const firmaW = w - notaW - 4
+  const firmaW = FULL_W - notaW - 4
   doc.setDrawColor(...COLOR.text)
   doc.setLineWidth(0.4)
   doc.line(firmaX + 10, y + 14, firmaX + firmaW - 5, y + 14)
@@ -954,64 +1454,25 @@ function drawNotaYFirma(doc: jsPDF, datos: DatosAvaluo): void {
     y + 24.5,
     { align: "center" },
   )
-
-  // Sello de estado (esquina superior derecha del bloque firma)
-  drawSelloEstado(doc, firmaX + firmaW - 8, y + 8, datos.estado)
-}
-
-function drawSelloEstado(doc: jsPDF, cx: number, cy: number, estado: string): void {
-  const config: Record<string, { color: [number, number, number]; texto: string; rot: number }> = {
-    APROBADO: { color: COLOR.green, texto: "APROBADO", rot: 12 },
-    BORRADOR: { color: COLOR.red, texto: "BORRADOR", rot: -10 },
-    EN_REVISION: { color: COLOR.gold, texto: "EN REVISIÓN", rot: 8 },
-    RECHAZADO: { color: COLOR.red, texto: "RECHAZADO", rot: -12 },
-  }
-  const cfg = config[estado]
-  if (!cfg) return
-  // Sello circular semitransparente (aprox: solo borde + texto)
-  doc.setDrawColor(...cfg.color)
-  doc.setLineWidth(0.6)
-  doc.circle(cx, cy, 7, "S")
-  doc.setLineWidth(0.3)
-  doc.circle(cx, cy, 5.5, "S")
-  doc.setTextColor(cfg.color[0], cfg.color[1], cfg.color[2])
-  doc.setFont("helvetica", "bold")
-  doc.setFontSize(5)
-  doc.text(cfg.texto, cx, cy + 1, { align: "center", angle: cfg.rot })
-}
-
-function drawPageFooter(doc: jsPDF, datos: DatosAvaluo): void {
-  const totalPages = doc.getNumberOfPages()
-  for (let i = 1; i <= totalPages; i++) {
-    doc.setPage(i)
-    doc.setDrawColor(...COLOR.border)
-    doc.setLineWidth(0.2)
-    doc.line(MARGIN, PAGE_H - 4, PAGE_W - MARGIN, PAGE_H - 4)
-    doc.setFont("helvetica", "normal")
-    doc.setFontSize(6)
-    doc.setTextColor(...COLOR.textMuted)
-    doc.text(
-      `${datos.empresa} · ${datos.subtitulo} · Generado con GeoPricer Avalúos Pro`,
-      MARGIN,
-      PAGE_H - 1.5,
-    )
-    doc.text(`Página ${i} de ${totalPages}`, PAGE_W - MARGIN, PAGE_H - 1.5, { align: "right" })
-  }
 }
 
 // ============================================================
-// UTILIDADES
+// UTILIDADES PÚBLICAS
 // ============================================================
-
-function hexToRgb(hex: string): [number, number, number] {
-  const h = hex.replace("#", "")
-  return [
-    parseInt(h.substring(0, 2), 16),
-    parseInt(h.substring(2, 4), 16),
-    parseInt(h.substring(4, 6), 16),
-  ]
-}
 
 export function descargarPDF(doc: jsPDF, filename: string): void {
   doc.save(filename)
+}
+
+/** Descarga bytes PDF ya fusionados (informe + anexos) como archivo del navegador */
+export function descargarPDFBytes(bytes: Uint8Array, filename: string): void {
+  const blob = new Blob([bytes as BlobPart], { type: "application/pdf" })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement("a")
+  a.href = url
+  a.download = filename
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  URL.revokeObjectURL(url)
 }

@@ -1,7 +1,6 @@
 "use client"
 
 import { useState, useEffect } from "react"
-import { useSession } from "next-auth/react"
 import { Card } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -54,7 +53,6 @@ const tipos: { value: AvaluoTipo; label: string }[] = [
 ]
 
 export default function MisAvaluosPage() {
-  const { data: session } = useSession()
   const [avaluos, setAvaluos] = useState<Avaluo[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [searchTerm, setSearchTerm] = useState("")
@@ -78,6 +76,9 @@ export default function MisAvaluosPage() {
             valorComercial: a.valorComercial ?? undefined,
           }))
           setAvaluos(mapeados)
+        } else if (!result.success) {
+          // Sin este branch, un fallo mostraba "No has creado ningún avalúo" (dato falso)
+          toast.error("Error al cargar mis avalúos", result.error)
         }
       } catch (error) {
         console.error("Error cargando mis avalúos:", error)
@@ -305,7 +306,7 @@ export default function MisAvaluosPage() {
                       <Link href={`/dashboard/avaluos/${avaluo.id}`}>
                         <button
                           className="p-2 text-slate-400 hover:text-green-400 transition-colors"
-                          title="Descargar PDF"
+                          title="Ver avalúo (PDF disponible en el detalle)"
                         >
                           <Download className="w-4 h-4" />
                         </button>
@@ -315,7 +316,7 @@ export default function MisAvaluosPage() {
                       <Link href={`/dashboard/avaluos/${avaluo.id}`}>
                         <button
                           className="p-2 text-slate-400 hover:text-yellow-400 transition-colors"
-                          title="Editar"
+                          title="Editar en el detalle"
                         >
                           <Edit className="w-4 h-4" />
                         </button>

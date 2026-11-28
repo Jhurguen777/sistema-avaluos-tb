@@ -7,7 +7,7 @@
 "use server"
 
 import { auth } from "@/shared/auth/nextauth"
-import { ROLES_CONFIG } from "@/config/roles"
+import { tienePermisoEfectivo } from "@/shared/security/permisos-efectivos"
 import { prisma } from "@/shared/database/prisma"
 import { auditService, AuditAction } from "@/shared/security/audit-service"
 import { z } from "zod"
@@ -28,7 +28,7 @@ export async function getPermisosUsuarioAction(userId: string) {
     if (!session?.user) {
       return { success: false as const, error: "No autenticado" }
     }
-    if (!ROLES_CONFIG.tienePermiso(session.user.role ?? "", "usuarios.read")) {
+    if (!tienePermisoEfectivo(session.user, "usuarios.read")) {
       return { success: false as const, error: "No autorizado" }
     }
 
@@ -77,7 +77,7 @@ export async function updatePermisosUsuarioAction(
     if (!session?.user) {
       return { success: false as const, error: "No autenticado" }
     }
-    if (!ROLES_CONFIG.tienePermiso(session.user.role ?? "", "usuarios.update")) {
+    if (!tienePermisoEfectivo(session.user, "usuarios.update")) {
       return { success: false as const, error: "No autorizado. Solo administradores." }
     }
 

@@ -6,7 +6,7 @@
 "use server"
 
 import { auth } from '@/shared/auth/nextauth'
-import { ROLES_CONFIG } from '@/config/roles'
+import { tienePermisoEfectivo } from '@/shared/security/permisos-efectivos'
 import { auditService, AuditAction } from '@/shared/security/audit-service'
 import { inmuebleService } from '../services/inmueble-service'
 import {
@@ -15,6 +15,7 @@ import {
   listInmueblesValidator,
 } from '../validators/inmueble-validator'
 import type { ListInmueblesInput, CreateInmuebleInput, UpdateInmuebleInput } from '../validators/inmueble-validator'
+import type { InmueblePublicoDTO } from '../types/inmueble.types'
 import { mensajeError } from '@/shared/utils/errores'
 
 /** Listar inmuebles (accesible a cualquier usuario autenticado) */
@@ -40,19 +41,40 @@ export async function listInmueblesAction(filters?: ListInmueblesInput) {
 
 /**
  * Listar inmuebles para el mapa público (sin autenticación).
- * Devuelve solo inmuebles geolocalizados (lat/lng presentes) con campos
- * públicos seguros (sin datos sensibles del propietario).
+ * Devuelve solo inmuebles geolocalizados con una PROYECCIÓN pública acotada
+ * (sin descripcion ni metadatos internos) y paginación acotada, para que el
+ * endpoint no sea scrapeable en bloque con datos completos.
  */
-export async function listInmueblesPublicAction(page = 1, limit = 250) {
+export async function listInmueblesPublicAction(page = 1, limit = 200) {
   try {
     // Saneamiento de parámetros (endpoint sin sesión): page entero >= 1,
-    // limit acotado a 500 para evitar DoS o errores de Prisma con skip inválido
+    // limit acotado para evitar DoS o errores de Prisma con skip inválido
     const pagina = Math.max(1, Math.floor(Number(page) || 1))
-    const limite = Math.min(500, Math.max(1, Math.floor(Number(limit) || 250)))
+    const limite = Math.min(250, Math.max(1, Math.floor(Number(limit) || 200)))
     const result = await inmuebleService.list({ page: pagina, limit: limite, geolocalizado: true })
+    // Proyección pública segura: lo que el mapa necesita, nada más
+    const data: InmueblePublicoDTO[] = result.inmuebles.map((i) => ({
+      id: i.id,
+      codigoInmueble: i.codigoInmueble,
+      nombre: i.nombre,
+      categoria: i.categoria,
+      operacion: i.operacion,
+      precioUsd: i.precioUsd,
+      precioBob: i.precioBob,
+      superficieUtil: i.superficieUtil,
+      superficieConstruida: i.superficieConstruida,
+      habitaciones: i.habitaciones,
+      banos: i.banos,
+      cocheras: i.cocheras,
+      anoConstruccion: i.anoConstruccion,
+      descripcion: i.descripcion,
+      direccion: i.direccion,
+      lat: i.lat,
+      lng: i.lng,
+    }))
     return {
       success: true as const,
-      data: result.inmuebles,
+      data,
       total: result.pagination.total,
     }
   } catch (error) {
@@ -85,7 +107,7 @@ export async function createInmuebleAction(input: CreateInmuebleInput) {
       return { success: false as const, error: 'No autenticado' }
     }
 
-    if (!ROLES_CONFIG.tienePermiso(session.user.role ?? '', 'inmuebles.create')) {
+    if (!tienePermisoEfectivo(session.user, 'inmuebles.create')) {
       return { success: false as const, error: 'No autorizado para crear inmuebles' }
     }
 
@@ -117,7 +139,7 @@ export async function updateInmuebleAction(id: string, input: UpdateInmuebleInpu
       return { success: false as const, error: 'No autenticado' }
     }
 
-    if (!ROLES_CONFIG.tienePermiso(session.user.role ?? '', 'inmuebles.update')) {
+    if (!tienePermisoEfectivo(session.user, 'inmuebles.update')) {
       return { success: false as const, error: 'No autorizado para actualizar inmuebles' }
     }
 
@@ -150,7 +172,7 @@ export async function deleteInmuebleAction(id: string) {
     }
 
     // Matriz RBAC: inmuebles.delete es exclusivo de ADMIN
-    if (!ROLES_CONFIG.tienePermiso(session.user.role ?? '', 'inmuebles.delete')) {
+    if (!tienePermisoEfectivo(session.user, 'inmuebles.delete')) {
       return { success: false as const, error: 'No autorizado. Solo administradores pueden eliminar inmuebles' }
     }
 

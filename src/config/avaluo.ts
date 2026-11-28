@@ -66,7 +66,7 @@ export const AVALUO_CONFIG = {
     /** Vida útil estándar de una construcción (años) */
     VIDA_UTIL_DEFAULT: 50,
     /** Empresa que aparece en el encabezado del PDF */
-    EMPRESA: 'ALFA INMOBILIARIA',
+    EMPRESA: '365SOFT',
     /** Subtítulo del encabezado */
     SUBTITULO: 'Informe de Avalúo Inmobiliario'
   } as const

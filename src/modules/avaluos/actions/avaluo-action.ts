@@ -6,7 +6,7 @@
 "use server"
 
 import { auth } from '@/shared/auth/nextauth'
-import { ROLES_CONFIG } from '@/config/roles'
+import { tienePermisoEfectivo } from '@/shared/security/permisos-efectivos'
 import { auditService, AuditAction } from '@/shared/security/audit-service'
 import { avaluoService } from '../services/avaluo-service'
 import {
@@ -26,7 +26,7 @@ export async function crearAvaluoAction(input: unknown) {
       return { success: false as const, error: 'No autenticado' }
     }
 
-    if (!ROLES_CONFIG.tienePermiso(session.user.role ?? '', 'avaluos.create')) {
+    if (!tienePermisoEfectivo(session.user, 'avaluos.create')) {
       return { success: false as const, error: 'No autorizado para crear avalúos' }
     }
 
@@ -123,11 +123,26 @@ export async function cambiarEstadoAvaluoAction(id: string, input: CambiarEstado
     const destino = validated.data.estado
     if (
       (destino === 'APROBADO' || destino === 'RECHAZADO') &&
-      !ROLES_CONFIG.tienePermiso(session.user.role ?? '', 'avaluos.approve')
+      !tienePermisoEfectivo(session.user, 'avaluos.approve')
     ) {
       return {
         success: false as const,
         error: 'No autorizado. Solo administradores pueden aprobar o rechazar avalúos',
+      }
+    }
+
+    // Transiciones intermedias (EN_REVISION, BORRADOR): dueño del avalúo o permiso avaluos.update.
+    // Sin este guard, cualquier usuario autenticado movería avalúos ajenos (y desbloquearía su edición).
+    if (destino === 'EN_REVISION' || destino === 'BORRADOR') {
+      const puedeEditar = tienePermisoEfectivo(session.user, 'avaluos.update')
+      if (!puedeEditar) {
+        const detalle = await avaluoService.getById(id)
+        if (!detalle || detalle.createdBy !== session.user.id) {
+          return {
+            success: false as const,
+            error: 'No autorizado para cambiar el estado de este avalúo',
+          }
+        }
       }
     }
 
@@ -154,7 +169,7 @@ export async function actualizarAvaluoAction(id: string, input: unknown) {
       return { success: false as const, error: 'No autenticado' }
     }
 
-    if (!ROLES_CONFIG.tienePermiso(session.user.role ?? '', 'avaluos.update')) {
+    if (!tienePermisoEfectivo(session.user, 'avaluos.update')) {
       return { success: false as const, error: 'No autorizado para actualizar avalúos' }
     }
 
@@ -188,7 +203,7 @@ export async function eliminarAvaluoAction(id: string) {
     }
 
     // Matriz RBAC: avaluos.delete es exclusivo de ADMIN
-    if (!ROLES_CONFIG.tienePermiso(session.user.role ?? '', 'avaluos.delete')) {
+    if (!tienePermisoEfectivo(session.user, 'avaluos.delete')) {
       return { success: false as const, error: 'No autorizado. Solo administradores pueden eliminar avalúos' }
     }
 

@@ -1,7 +1,6 @@
 "use client"
 
 import React, { useState, useEffect } from "react"
-import { useRouter } from "next/navigation"
 import { listUsersAction } from "@/modules/users/actions"
 import { toast } from "@/components/ui/use-toast"
 import { UsuariosTable } from "@/components/usuarios/usuarios-table"
@@ -11,7 +10,7 @@ import { RoleBadge } from "@/components/usuarios/badge-rol"
 import { EstadoBadge } from "@/components/usuarios/badge-estado"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Plus, Settings, Search, X, Loader2 } from "lucide-react"
+import { Plus, Settings, Search, X } from "lucide-react"
 
 interface User {
   id: string
@@ -24,7 +23,6 @@ interface User {
 }
 
 export default function UsuariosPage() {
-  const router = useRouter()
   const [isLoading, setIsLoading] = useState(true)
   const [users, setUsers] = useState<User[]>([])
   const [total, setTotal] = useState(0)
@@ -142,7 +140,6 @@ export default function UsuariosPage() {
             key={tableKey}
             initialUsers={users.slice(0, 10)}
             initialTotal={total}
-            onUserChange={handleUserCreated}
           />
         </CardContent>
       </Card>
@@ -216,7 +213,7 @@ export default function UsuariosPage() {
                     {/* Badges */}
                     <div className="flex items-center gap-2 shrink-0">
                       <EstadoBadge isActive={user.isActive} />
-                      <RoleBadge role={user.role as any} />
+                      <RoleBadge role={user.role as "ADMIN" | "ARQUITECTO" | "INGENIERO_CIVIL" | "VALUADOR"} />
                     </div>
 
                     {/* Flecha */}

@@ -62,6 +62,12 @@ export default function ReportesPage() {
       }
       if (resDetalle.success && resDetalle.data) {
         setReportes(resDetalle.data.reportes)
+        // El detalle viene paginado (límite 500): avisar si hay más filas de
+        // las mostradas, para que la tabla/CSV no parezcan incompletos sin más
+        const total = resDetalle.data.pagination?.total ?? resDetalle.data.reportes.length
+        if (total > resDetalle.data.reportes.length) {
+          toast.info(`Detalle: mostrando ${resDetalle.data.reportes.length} de ${total} avalúos`)
+        }
       } else if (!resDetalle.success) {
         toast.error("Error al cargar reportes", resDetalle.error)
       }

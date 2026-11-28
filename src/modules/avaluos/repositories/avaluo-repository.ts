@@ -5,7 +5,7 @@
 
 import { prisma } from '@/shared/database/prisma'
 import { toNum } from '@/shared/database/decimal'
-import type { Prisma } from '@prisma/client'
+import type { Prisma, AvaluoEstado } from '@prisma/client'
 import type { AvaluoDTO } from '../types/avaluo.types'
 
 /** Incluye estándar para traer inmueble + resultado */
@@ -179,17 +179,43 @@ export const avaluoRepository = {
     return prisma.resultadoAvaluo.findUnique({ where: { avaluoId } })
   },
 
-  /** Actualizar estado del avalúo */
+  /** Actualizar estado del avalúo. Devuelve el detalle ya mapeado (sin
+   *  objetos Decimal: las Server Actions solo aceptan objetos planos) */
   async updateEstado(id: string, estado: any, approvedBy?: string | null, observaciones?: string | null) {
-    return prisma.avaluo.update({
+    await prisma.avaluo.update({
       where: { id },
       data: {
         estado,
         ...(observaciones !== undefined ? { observaciones } : {}),
         ...(estado === 'APROBADO' ? { fechaAprobacion: new Date(), approvedBy: approvedBy ?? null } : {}),
       },
-      include: avaluoInclude,
     })
+    const detalle = await this.findById(id)
+    if (!detalle) throw new Error('Avalúo no encontrado tras actualizar el estado')
+    return detalle
+  },
+
+  /**
+   * Actualiza el estado SOLO si el avalúo sigue en `estadoPrevio` (check-and-set
+   * atómico contra carreras: dos transiciones concurrentes no pueden ganar ambas).
+   * Devuelve true si la escritura aplicó.
+   */
+  async updateEstadoSi(
+    id: string,
+    estadoPrevio: string,
+    nuevoEstado: string,
+    approvedBy?: string | null,
+    observaciones?: string | null,
+  ): Promise<boolean> {
+    const res = await prisma.avaluo.updateMany({
+      where: { id, estado: estadoPrevio as AvaluoEstado },
+      data: {
+        estado: nuevoEstado as AvaluoEstado,
+        ...(observaciones !== undefined ? { observaciones } : {}),
+        ...(nuevoEstado === 'APROBADO' ? { fechaAprobacion: new Date(), approvedBy: approvedBy ?? null } : {}),
+      },
+    })
+    return res.count > 0
   },
 
   /** Eliminar avalúo (las relaciones en cascada las maneja la BD) */

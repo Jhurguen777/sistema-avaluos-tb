@@ -50,21 +50,35 @@ const coordOpt = (min: number, max: number, etiqueta: string) =>
 const latOpt = coordOpt(-90, 90, 'La latitud')
 const lngOpt = coordOpt(-180, 180, 'La longitud')
 
+/** Numérico opcional que además RECHAZA negativos (precios/superficies de un inmueble creado a mano con precio negativo contaminaban promedios de reportes) */
+const numOptNoNeg = numOpt.refine(
+  (n) => n == null || n >= 0,
+  'El valor no puede ser negativo',
+)
+  .nullish()
+
+/** Año de construcción con rango razonable */
+const anoOpt = numOpt.refine(
+  (n) => n == null || (n >= 1850 && n <= new Date().getFullYear() + 2),
+  'Año de construcción fuera de rango',
+)
+  .nullish()
+
 /** Schema para crear inmueble */
 export const createInmuebleValidator = z.object({
   codigoInmueble: z.string().min(1, 'El código del inmueble es obligatorio').max(50),
   nombre: z.string().min(2, 'El nombre debe tener al menos 2 caracteres').max(200),
   categoria: z.enum(CATEGORIAS, { message: 'Categoría inválida' }),
   operacion: z.enum(OPERACIONES, { message: 'Tipo de operación inválido' }),
-  precioUsd: numOpt,
-  precioBob: numOpt,
-  superficieUtil: numOpt,
-  superficieConstruida: numOpt,
-  ambientes: numOpt,
-  habitaciones: numOpt,
-  banos: numOpt,
-  cocheras: numOpt,
-  anoConstruccion: numOpt,
+  precioUsd: numOptNoNeg,
+  precioBob: numOptNoNeg,
+  superficieUtil: numOptNoNeg,
+  superficieConstruida: numOptNoNeg,
+  ambientes: numOptNoNeg,
+  habitaciones: numOptNoNeg,
+  banos: numOptNoNeg,
+  cocheras: numOptNoNeg,
+  anoConstruccion: anoOpt,
   descripcion: txtOpt,
   direccion: txtOpt,
   lat: latOpt,

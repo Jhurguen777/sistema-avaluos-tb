@@ -7,7 +7,7 @@
 "use server"
 
 import { auth } from '@/shared/auth/nextauth'
-import { ROLES_CONFIG } from '@/config/roles'
+import { tienePermisoEfectivo } from '@/shared/security/permisos-efectivos'
 import { auditService, AuditAction } from '@/shared/security/audit-service'
 import { comparableService } from '../services/comparable-service'
 import { avaluoService } from '@/modules/avaluos/services/avaluo-service'
@@ -23,7 +23,7 @@ export async function agregarComparableAction(avaluoId: string, input: unknown) 
       return { success: false as const, error: 'No autenticado' }
     }
 
-    if (!ROLES_CONFIG.tienePermiso(session.user.role ?? '', 'avaluos.update')) {
+    if (!tienePermisoEfectivo(session.user, 'avaluos.update')) {
       return { success: false as const, error: 'No autorizado para modificar este avalúo' }
     }
 
@@ -60,7 +60,7 @@ export async function actualizarComparableAction(
       return { success: false as const, error: 'No autenticado' }
     }
 
-    if (!ROLES_CONFIG.tienePermiso(session.user.role ?? '', 'avaluos.update')) {
+    if (!tienePermisoEfectivo(session.user, 'avaluos.update')) {
       return { success: false as const, error: 'No autorizado para modificar este avalúo' }
     }
 
@@ -96,7 +96,7 @@ export async function eliminarComparableAction(
       return { success: false as const, error: 'No autenticado' }
     }
 
-    if (!ROLES_CONFIG.tienePermiso(session.user.role ?? '', 'avaluos.update')) {
+    if (!tienePermisoEfectivo(session.user, 'avaluos.update')) {
       return { success: false as const, error: 'No autorizado para modificar este avalúo' }
     }
 
@@ -136,8 +136,8 @@ export async function buscarComparablesCercanosAction(input: unknown) {
       return { success: false as const, error: validated.error.issues[0].message }
     }
 
-    const { lat, lng, radioMetros } = validated.data
-    const resultados = await comparableService.buscarCercanos(lat, lng, radioMetros)
+    const { lat, lng, radioMetros, categoria, operacion } = validated.data
+    const resultados = await comparableService.buscarCercanos(lat, lng, radioMetros, { categoria, operacion })
     return { success: true as const, data: resultados }
   } catch (error) {
     console.error('Error buscando comparables cercanos:', error)

@@ -54,8 +54,9 @@ ENV HOSTNAME=0.0.0.0
 # netcat-openbsd: para esperar a la BD en el entrypoint
 # openssl: requerido por el motor de schema de Prisma (db execute / db push) en Alpine;
 #          sin esto, el entrypoint cae en bucle con "Error in Schema engine".
-# python3 + py3-requests: para ejecutar los scrapers (c21 / remax) desde la app
-RUN apk add --no-cache netcat-openbsd openssl python3 py3-requests
+# python3 + py3-requests: para ejecutar los scrapers (c21 / remax / alfa) desde la app
+# py3-beautifulsoup4 + py3-lxml: parsing HTML del scraper ALFA
+RUN apk add --no-cache netcat-openbsd openssl python3 py3-requests py3-beautifulsoup4 py3-lxml
 
 # Usuario no-root
 RUN addgroup -g 1001 -S nodejs && adduser -S nextjs -u 1001

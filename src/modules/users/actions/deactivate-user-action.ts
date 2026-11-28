@@ -6,7 +6,7 @@
 "use server"
 
 import { auth } from "@/shared/auth/nextauth"
-import { ROLES_CONFIG } from "@/config/roles"
+import { tienePermisoEfectivo } from "@/shared/security/permisos-efectivos"
 import { userService } from "../services/user-service"
 import { auditService } from "@/shared/security/audit-service"
 import { mensajeError } from '@/shared/utils/errores'
@@ -19,7 +19,7 @@ export async function deactivateUserAction(id: string) {
       return { success: false, error: "No autenticado" }
     }
 
-    if (!ROLES_CONFIG.tienePermiso(session.user.role ?? "", "usuarios.update")) {
+    if (!tienePermisoEfectivo(session.user, "usuarios.update")) {
       return { success: false, error: "No autorizado. Solo administradores pueden desactivar usuarios" }
     }
 

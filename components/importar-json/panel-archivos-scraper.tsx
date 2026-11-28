@@ -28,6 +28,7 @@ const GRUPO_META: Record<
 > = {
   C21: { label: "Century 21", icono: "text-[#FAB90E]", borde: "hover:border-[#FAB90E]/50" },
   REMAX: { label: "RE/MAX", icono: "text-red-400", borde: "hover:border-red-400/50" },
+  ALFA: { label: "ALFA", icono: "text-cyan-400", borde: "hover:border-cyan-400/50" },
   OTRO: { label: "Otros", icono: "text-slate-500", borde: "hover:border-slate-600" },
 }
 
@@ -220,7 +221,9 @@ export function PanelArchivosScraper({
                         ? "text-[#FAB90E]"
                         : carpeta.fuente === "REMAX"
                           ? "text-red-400"
-                          : "text-slate-500",
+                          : carpeta.fuente === "ALFA"
+                            ? "text-cyan-400"
+                            : "text-slate-500",
                     )}
                   />
                   <span className="text-xs font-semibold text-slate-200 truncate">

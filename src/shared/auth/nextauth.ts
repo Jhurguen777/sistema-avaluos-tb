@@ -59,6 +59,21 @@ interface EstadoUsuarioCache {
 const cacheSesion = new Map<string, EstadoUsuarioCache>()
 const REVALIDACION_MS = 60_000
 
+// === Limpieza oportunista de LoginAttempt (una vez cada 24h por proceso) ===
+// deleteOldAttempts existía pero nadie lo invocaba: la tabla crecía sin tope
+let ultimaLimpiezaIntentos = 0
+const LIMPIEZA_INTENTOS_MS = 24 * 60 * 60 * 1000
+function limpiarIntentosSiToca(): void {
+  if (Date.now() - ultimaLimpiezaIntentos < LIMPIEZA_INTENTOS_MS) return
+  ultimaLimpiezaIntentos = Date.now()
+  void loginAttemptRepository
+    .deleteOldAttempts(90)
+    .then((n) => {
+      if (n > 0) console.log(`nextauth: ${n} intentos de login antiguos eliminados`)
+    })
+    .catch((e) => console.error("nextauth: limpieza de LoginAttempt falló:", e))
+}
+
 export const { handlers, signIn, signOut, auth } = NextAuth({
   session: {
     strategy: "jwt",
@@ -89,17 +104,23 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
         const { email, password } = parsedCredentials.data
         const ip = obtenerIPDeRequest(req)
         const userAgent = req?.headers.get("user-agent") ?? undefined
+        limpiarIntentosSiToca()
 
         const registrarIntento = async (success: boolean) => {
           recordEmailAttempt(email, success)
-          recordIPAttempt(ip, success)
+          if (ip !== "desconocida") recordIPAttempt(ip, success)
           await loginAttemptRepository
             .create({ email, success, ipAddress: ip, userAgent })
             .catch((e) => console.error("Error registrando LoginAttempt:", e))
         }
 
-        // Rate limiting por IP (password spraying desde una misma conexión)
-        if (isIPBlocked(ip) || hasIPExceededLimit(ip)) {
+        // Rate limiting por IP (password spraying desde una misma conexión).
+        // Con IP "desconocida" (servidor expuesto directo, sin proxy de confianza:
+        // el header x-forwarded-for es spoofable) NO se limita por IP: el bucket
+        // compartido permitiría a UN atacante bloquear el login de TODOS los
+        // usuarios 30 min. La protección por email sigue activa. Detrás del
+        // proxy de producción la IP siempre está disponible.
+        if (ip !== "desconocida" && (isIPBlocked(ip) || hasIPExceededLimit(ip))) {
           throw new LoginError("RATE_LIMITED_IP")
         }
 

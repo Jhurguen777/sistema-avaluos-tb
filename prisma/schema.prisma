@@ -92,6 +92,25 @@ model AuditLog {
 }
 
 // ============================================
+// LOCK GLOBAL DEL SCRAPER (una sola fila)
+// Evita scraping simultáneo incluso con varias
+// instancias del servidor desplegadas.
+// ============================================
+
+model ScraperLock {
+  id         String    @id @default("global")
+  estado     String    @default("LIBRE") // LIBRE | EJECUTANDO
+  adminId    String?
+  adminEmail String?
+  iniciadoEn DateTime?
+  // Fecha límite del lock: pasado este momento se considera huérfano
+  expiraEn   DateTime?
+  updatedAt  DateTime  @updatedAt
+
+  @@map("scraper_lock")
+}
+
+// ============================================
 // INMUEBLES
 // ============================================
 

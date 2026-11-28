@@ -1,9 +1,8 @@
 "use client"
 
 import { MapContainer, TileLayer, Marker, Popup, Circle } from "react-leaflet"
-import L from "leaflet"
 import "leaflet/dist/leaflet.css"
-import { colorPorTipo } from "./mapas-pdf-config"
+import { pinInmueble, pinEquipamiento } from "./pins-mapas"
 
 export interface EquipamientoMapa {
   tipo: string
@@ -20,28 +19,10 @@ interface MapaAvaluoCapturaProps {
   equipamientos: EquipamientoMapa[]
 }
 
-// Icono del inmueble (mismo dorado que en los mapas del PDF)
-const iconoPropiedad = L.divIcon({
-  html: `<div style="background:#FAB90E;width:24px;height:24px;border-radius:50%;border:3px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.4)"></div>`,
-  className: "",
-  iconSize: [24, 24],
-  iconAnchor: [12, 12],
-})
-
-function iconoEquipamiento(tipo: string) {
-  const color = colorPorTipo(tipo)
-  return L.divIcon({
-    html: `<div style="background:${color};width:16px;height:16px;border-radius:3px;border:2px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,0.3)"></div>`,
-    className: "",
-    iconSize: [16, 16],
-    iconAnchor: [8, 8],
-  })
-}
-
 /**
  * Mapa visible de "Ubicación y Entorno" en la página del avalúo.
- * Usa los mismos colores de equipamiento que los mapas del PDF (paleta única
- * en mapas-pdf-config.ts) para que la página y el PDF se vean consistentes.
+ * Usa los mismos pines SVG que los mapas del PDF (paleta y estilos únicos
+ * en pins-mapas.ts + mapas-pdf-config.ts) para que pantalla y PDF se vean iguales.
  */
 export const MapaAvaluoCaptura = ({
   lat,
@@ -79,7 +60,7 @@ export const MapaAvaluoCaptura = ({
         />
 
         {/* Marcador de la propiedad */}
-        <Marker position={[lat, lng]} icon={iconoPropiedad}>
+        <Marker position={[lat, lng]} icon={pinInmueble()}>
           <Popup>
             <strong>Inmueble</strong>
           </Popup>
@@ -87,11 +68,7 @@ export const MapaAvaluoCaptura = ({
 
         {/* Marcadores de equipamientos */}
         {equipamientos.map((e, i) => (
-          <Marker
-            key={`${e.nombre}-${i}`}
-            position={[e.lat, e.lng]}
-            icon={iconoEquipamiento(e.tipo)}
-          >
+          <Marker key={`${e.nombre}-${i}`} position={[e.lat, e.lng]} icon={pinEquipamiento(e.tipo)}>
             <Popup>
               <strong>{e.nombre}</strong>
               <br />

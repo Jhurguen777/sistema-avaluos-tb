@@ -183,28 +183,26 @@ async function siguienteCodigo(
 ): Promise<string> {
   const patron = `${prefijo}-${new Date().getFullYear()}-`
 
-  // Se analizan los últimos códigos del año y se toma el sufijo numérico mayor
-  // (el orden lexicográfico no es fiable cuando el padding cambia, ej. 999 vs 1000)
+  // Se analizan TODOS los códigos del año y se toma el sufijo numérico mayor.
+  // No se puede usar orderBy desc + take: el orden lexicográfico pone
+  // "AVAL-2026-999" por encima de "AVAL-2026-1000", lo que clavaba el max en
+  // 999 y bloqueaba la creación de avalúos para siempre a partir del nº 1000.
   const sufijos: number[] = []
   if (prefijo === 'AVAL') {
-    const ultimos = await tx.avaluo.findMany({
+    const filas = await tx.avaluo.findMany({
       where: { codigo: { startsWith: patron } },
-      orderBy: { codigo: 'desc' },
-      take: 50,
       select: { codigo: true },
     })
-    for (const r of ultimos) {
+    for (const r of filas) {
       const n = parseInt(r.codigo.slice(patron.length), 10)
       if (!Number.isNaN(n)) sufijos.push(n)
     }
   } else {
-    const ultimos = await tx.product.findMany({
+    const filas = await tx.product.findMany({
       where: { codigoInmueble: { startsWith: patron } },
-      orderBy: { codigoInmueble: 'desc' },
-      take: 50,
       select: { codigoInmueble: true },
     })
-    for (const r of ultimos) {
+    for (const r of filas) {
       const n = parseInt(r.codigoInmueble.slice(patron.length), 10)
       if (!Number.isNaN(n)) sufijos.push(n)
     }
@@ -299,13 +297,14 @@ export const avaluoService = {
       }))
 
       const dual = calcularTerrenoDual(comparablesEntrada, factoresSujeto)
+      // Paridad con recalcularAvaluo: sin comparables de venta el terreno es
+      // SIEMPRE manual (evita guardar metodo 'SIMPLE' con dual vacío, que
+      // mutaría a MANUAL tras la primera edición del avalúo)
       const metodo: MetodoCalculoTerreno =
-        input.metodoCalculoTerreno ??
-        (comparablesEntrada.length === 0
+        comparablesEntrada.length === 0
           ? 'MANUAL'
-          : dual.valorUnitarioHomogeneo != null
-            ? 'HOMOLOGEO'
-            : 'SIMPLE')
+          : (input.metodoCalculoTerreno ??
+            (dual.valorUnitarioHomogeneo != null ? 'HOMOLOGEO' : 'SIMPLE'))
 
       let valorUnitarioTerreno: number
       let valorTotalTerreno: number
@@ -538,12 +537,21 @@ export const avaluoService = {
       }
     }
 
-    const actualizado = await avaluoRepository.updateEstado(
+    // Escritura condicional: exige que el estado siga siendo el validado arriba.
+    // Si otro usuario lo movió entre la lectura y la escritura, la transición
+    // concurrente pierde en vez de sobrescribir silenciosamente (TOCTOU).
+    const aplicado = await avaluoRepository.updateEstadoSi(
       id,
+      actual.estado,
       input.estado,
       input.estado === 'APROBADO' ? userId : undefined,
       input.observaciones,
     )
+    if (!aplicado) {
+      throw new Error('El avalúo cambió de estado mientras se procesaba. Recargá e intentá de nuevo.')
+    }
+    const actualizado = await avaluoRepository.findById(id)
+    if (!actualizado) throw new Error('Avalúo no encontrado tras actualizar el estado')
     return actualizado
   },
 

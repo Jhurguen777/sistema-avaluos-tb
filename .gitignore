@@ -51,3 +51,35 @@ minio_data
 
 # Salida de los scrapers (JSONs generados en runtime)
 /scraper-output
+
+# Python (caché de bytecode de los scrapers BCB/ALFA)
+__pycache__/
+*.pyc
+
+# Documentos personales de tesis (Word) en la raíz
+/*.docx
+
+# Entregables académicos (ensayos, artículo, guion, gráficos)
+/Entregables Fase 2/
+
+# Second brain personal (Obsidian)
+/my second brain about tasks/
+
+# Config de opencode (agentes + node_modules interno)
+.opencode/
+
+# Documentación interna de trazabilidad de fases
+/FASES-IMPLEMENTACION.md
+
+# Documentos académicos personales (tesis, posters, artículos)
+/_academicos/
+
+# Archivos en revisión para eliminar
+/_residuos/
+
+# Salida de cobertura de tests
+/coverage/
+
+# Documentación interna adicional
+/GUIA-COMPLETAR-DOCUMENTO.md
+/docs/

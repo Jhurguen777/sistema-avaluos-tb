@@ -1,6 +1,8 @@
 "use client"
 
 import { Sidebar } from "@/components/sidebar"
+import { SignOutButton } from "@/components/sign-out-button"
+import { IndicadorScraping } from "@/components/scraping-indicator"
 import { Toaster } from "@/components/ui/toaster"
 import { Menu, Home, LayoutDashboard } from "lucide-react"
 import { useState } from "react"
@@ -55,7 +57,7 @@ export default function DashboardLayout({
                 <div className="absolute inset-0 bg-gradient-to-tr from-purple-500/20 to-blue-500/20 rounded-xl blur-xl" />
                 {/* Logo */}
                 <Image
-                  src="/recurso2analityc2.png"
+                  src="/logo-365soft-icono-blanco.png"
                   alt="Avaluos 365soft"
                   width={40}
                   height={40}
@@ -87,7 +89,8 @@ export default function DashboardLayout({
                 <span className="hidden sm:inline">Panel</span>
               </button>
             </Link>
-          </nav>
+              <SignOutButton variant="header" />
+            </nav>
         </div>
       </header>
 
@@ -106,6 +109,9 @@ export default function DashboardLayout({
 
         <Toaster />
       </div>
+
+      {/* Indicador flotante: scraping corriendo en segundo plano (visible en todos los módulos) */}
+      <IndicadorScraping />
     </>
   )
 }

@@ -30,6 +30,8 @@ interface Property {
   lng: number
   direccion?: string
   categoria?: string
+  /** Color explícito del pin (tiene prioridad sobre el color por operación) */
+  color?: string
 }
 
 // Íconos SVG por categoría (paths exactos de lucide-react, mismos que Crear Avalúo)
@@ -62,6 +64,8 @@ interface LeafletMapClientProps {
   radarRadius?: number
   onRadarChange?: (lat: number, lng: number, radius: number) => void
   radarPosition?: [number, number] | null
+  /** Radar visual completo (anillos + barrido giratorio + pulso), sin panel ni click-para-mover. Centro fijo en radarPosition. */
+  radarVisual?: boolean
   /** Agrupar marcadores cuando hay muchos (recomendado para >50). */
   cluster?: boolean
 }
@@ -77,6 +81,7 @@ export function LeafletMapClient({
   radarRadius = 500,
   onRadarChange,
   radarPosition = null,
+  radarVisual = false,
   cluster = false
 }: LeafletMapClientProps) {
   const mapRef = useRef<L.Map | null>(null)
@@ -85,10 +90,14 @@ export function LeafletMapClient({
   const prevSelectedRef = useRef<Property | null>(null)
   const clusterLayerRef = useRef<L.MarkerClusterGroup | null>(null)
   const radarCircleRef = useRef<L.Circle | null>(null)
+  const radarVisualLayerRef = useRef<L.LayerGroup | null>(null)
+  const radarSweepMarkerRef = useRef<L.Marker | null>(null)
   const tileLayerRef = useRef<L.TileLayer | null>(null)
   const labelsLayerRef = useRef<L.TileLayer | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const [loadedCount, setLoadedCount] = useState(0)
+  /** true cuando el mapa Leaflet ya fue creado: el radar visual depende de esto para redibujarse */
+  const [mapReady, setMapReady] = useState(false)
   const [currentRadarPosition, setCurrentRadarPosition] = useState<[number, number] | null>(radarPosition)
   const [currentRadius, setCurrentRadius] = useState(radarRadius)
   const [mapType, setMapType] = useState<"street" | "satellite">("street")
@@ -122,15 +131,15 @@ export function LeafletMapClient({
     }
   }
 
-  // Círculo color por OPERACIÓN + ícono lucide por CATEGORÍA.
+  // Círculo color por OPERACIÓN (o color explícito) + ícono lucide por CATEGORÍA.
   // Renderizado como <img> (data URI SVG) vía L.icon: 100% confiable en Leaflet.
-  const createPinIcon = (operacion: OperationType, categoria?: string) => {
-    const color = getMarkerColor(operacion)
+  const createPinIcon = (operacion: OperationType, categoria?: string, color?: string) => {
+    const pinColor = color ?? getMarkerColor(operacion)
     const iconKey = (categoria && CATEGORIA_TO_ICON[categoria]) || "house"
     const path = ICON_PATHS[iconKey] ?? ICON_PATHS.house
     const svg =
       `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24">` +
-      `<circle cx="12" cy="12" r="11" fill="${color}" stroke="#ffffff" stroke-width="2"/>` +
+      `<circle cx="12" cy="12" r="11" fill="${pinColor}" stroke="#ffffff" stroke-width="2"/>` +
       `<g fill="none" stroke="#ffffff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${path}</g>` +
       `</svg>`
     const iconUrl = `data:image/svg+xml;base64,${btoa(svg)}`
@@ -139,13 +148,13 @@ export function LeafletMapClient({
 
   // Ícono del marcador SELECCIONADO: MISMO círculo (no cambia el pin),
   // solo envuelto para animarse (caída + rebote + pulso) y destacar.
-  const createSelectedPinIcon = (operacion: OperationType, categoria?: string) => {
-    const color = getMarkerColor(operacion)
+  const createSelectedPinIcon = (operacion: OperationType, categoria?: string, color?: string) => {
+    const pinColor = color ?? getMarkerColor(operacion)
     const iconKey = (categoria && CATEGORIA_TO_ICON[categoria]) || "house"
     const path = ICON_PATHS[iconKey] ?? ICON_PATHS.house
     const svg =
       `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24">` +
-      `<circle cx="12" cy="12" r="11" fill="${color}" stroke="#ffffff" stroke-width="2"/>` +
+      `<circle cx="12" cy="12" r="11" fill="${pinColor}" stroke="#ffffff" stroke-width="2"/>` +
       `<g fill="none" stroke="#ffffff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${path}</g>` +
       `</svg>`
     const url = `data:image/svg+xml;base64,${btoa(svg)}`
@@ -204,6 +213,8 @@ export function LeafletMapClient({
       tileLayerRef.current = baseLayer
 
       mapRef.current = map
+      // Avisa al resto de efectos (radar visual) que ya existe un mapa sobre el cual dibujar
+      setMapReady(true)
 
       // Simular carga
       setTimeout(() => setIsLoading(false), 500)
@@ -216,6 +227,7 @@ export function LeafletMapClient({
         tileLayerRef.current = null
         labelsLayerRef.current = null
       }
+      setMapReady(false)
     }
   }, [])
 
@@ -291,7 +303,7 @@ export function LeafletMapClient({
 
     properties.forEach((property) => {
       const marker = L.marker([property.lat, property.lng], {
-        icon: createPinIcon(property.operacion, property.categoria),
+        icon: createPinIcon(property.operacion, property.categoria, property.color),
       })
       // Se adjunta la operación para que el cluster pueda colorearse por dominancia
       ;(marker as any).__operacion = property.operacion
@@ -320,7 +332,7 @@ export function LeafletMapClient({
     const prev = prevSelectedRef.current
     if (prev && prev.id !== selectedProperty?.id) {
       const pm = markersMapRef.current.get(prev.id)
-      if (pm) pm.setIcon(createPinIcon(prev.operacion, prev.categoria))
+      if (pm) pm.setIcon(createPinIcon(prev.operacion, prev.categoria, prev.color))
     }
 
     if (!selectedProperty) {
@@ -333,7 +345,7 @@ export function LeafletMapClient({
 
     const marker = markersMapRef.current.get(selectedProperty.id)
     if (marker) {
-      marker.setIcon(createSelectedPinIcon(selectedProperty.operacion, selectedProperty.categoria))
+      marker.setIcon(createSelectedPinIcon(selectedProperty.operacion, selectedProperty.categoria, selectedProperty.color))
     }
     prevSelectedRef.current = selectedProperty
   }, [selectedProperty])
@@ -365,6 +377,105 @@ export function LeafletMapClient({
       mapRef.current.setView(currentRadarPosition, 15)
     }
   }, [showRadar, currentRadarPosition, currentRadius])
+
+  // Radar visual completo (mismo estilo que el radar del mapa interactivo):
+  // círculo principal + anillos 1/3 y 2/3 + pulso + barrido giratorio calibrado
+  // al radio en píxeles según el zoom. A diferencia de `showRadar` (interactivo),
+  // el centro es fijo (radarPosition) y el radio viene controlado por el padre:
+  // no dibuja panel propio ni mueve el radar al hacer click.
+  useEffect(() => {
+    const map = mapRef.current
+    if (!mapReady || !map) return
+
+    // Limpiar la capa del radar anterior
+    if (radarVisualLayerRef.current) {
+      radarVisualLayerRef.current.remove()
+      radarVisualLayerRef.current = null
+      radarSweepMarkerRef.current = null
+    }
+    if (!radarVisual || !radarPosition) return
+
+    /** Tamaño (px) del barrido según el radio geográfico y el zoom actual */
+    const buildSweepIcon = () => {
+      const lat = radarPosition[0]
+      const metersPerPixel =
+        (156543.03392 * Math.cos((lat * Math.PI) / 180)) / Math.pow(2, map.getZoom())
+      const px = radarRadius / metersPerPixel
+      const size = Math.max(40, Math.round((Number.isFinite(px) && px > 0 ? px : 30) * 2))
+      return L.divIcon({
+        className: "radar-sweep-icon",
+        html: `
+          <div class="rs-wrap" style="width:${size}px;height:${size}px;">
+            <div class="rs-beam"></div>
+            <div class="rs-ring"></div>
+            <div class="rs-cross-h"></div>
+            <div class="rs-cross-v"></div>
+          </div>
+        `,
+        iconSize: L.point(size, size),
+        iconAnchor: L.point(size / 2, size / 2),
+      })
+    }
+
+    const updateSweep = () => {
+      const marker = radarSweepMarkerRef.current
+      if (marker) marker.setIcon(buildSweepIcon())
+    }
+
+    const layer = L.layerGroup()
+    // Área principal de búsqueda
+    L.circle(radarPosition, {
+      radius: radarRadius,
+      color: "#0891b2",
+      fillColor: "#06b6d4",
+      fillOpacity: 0.12,
+      weight: 2,
+    }).addTo(layer)
+    // Anillos de rango 2/3 y 1/3
+    L.circle(radarPosition, {
+      radius: radarRadius * 0.66,
+      color: "#22d3ee",
+      fillOpacity: 0,
+      weight: 1,
+      dashArray: "6, 8",
+      opacity: 0.6,
+    }).addTo(layer)
+    L.circle(radarPosition, {
+      radius: radarRadius * 0.33,
+      color: "#22d3ee",
+      fillOpacity: 0,
+      weight: 1,
+      dashArray: "6, 8",
+      opacity: 0.6,
+    }).addTo(layer)
+    // Pulso del borde externo
+    L.circle(radarPosition, {
+      radius: radarRadius,
+      color: "#22d3ee",
+      fillColor: "#22d3ee",
+      fillOpacity: 0.04,
+      weight: 1,
+      dashArray: "10, 10",
+      className: "radar-circle-pulse",
+    }).addTo(layer)
+    // Barrido giratorio + crosshair (no interactivo: los clicks pasan al mapa)
+    const sweep = L.marker(radarPosition, {
+      interactive: false,
+      keyboard: false,
+      icon: L.divIcon({ className: "radar-sweep-icon", html: "", iconSize: L.point(0, 0) }),
+    })
+    sweep.addTo(layer)
+    radarSweepMarkerRef.current = sweep
+
+    layer.addTo(map)
+    radarVisualLayerRef.current = layer
+    updateSweep()
+
+    map.on("zoomend moveend", updateSweep)
+    return () => {
+      map.off("zoomend moveend", updateSweep)
+    }
+  }, [mapReady, radarVisual, radarPosition, radarRadius])
 
   // Evento click en mapa: si selectable y sin property pre-existente, permite elegir ubicación
   useEffect(() => {
@@ -508,6 +619,66 @@ export function LeafletMapClient({
         @keyframes marker-pulse {
           0%, 100% { transform: scale(1); }
           50%      { transform: scale(1.18); }
+        }
+
+        /* Radar visual (radarVisual): barrido giratorio + crosshair + pulso */
+        .radar-sweep-icon {
+          background: transparent !important;
+          border: none !important;
+        }
+        .rs-wrap {
+          position: relative;
+          border-radius: 50%;
+          pointer-events: none;
+        }
+        .rs-beam {
+          position: absolute;
+          inset: 0;
+          border-radius: 50%;
+          background: conic-gradient(
+            from 0deg,
+            rgba(34, 211, 238, 0.55) 0deg,
+            rgba(34, 211, 238, 0.15) 50deg,
+            rgba(34, 211, 238, 0) 90deg,
+            rgba(34, 211, 238, 0) 360deg
+          );
+          animation: rs-spin 3.2s linear infinite;
+        }
+        .rs-ring {
+          position: absolute;
+          inset: 0;
+          border-radius: 50%;
+          border: 1px solid rgba(34, 211, 238, 0.35);
+        }
+        .rs-cross-h,
+        .rs-cross-v {
+          position: absolute;
+          background: rgba(34, 211, 238, 0.45);
+        }
+        .rs-cross-h {
+          left: 0;
+          right: 0;
+          top: 50%;
+          height: 1px;
+          transform: translateY(-50%);
+        }
+        .rs-cross-v {
+          top: 0;
+          bottom: 0;
+          left: 50%;
+          width: 1px;
+          transform: translateX(-50%);
+        }
+        @keyframes rs-spin {
+          to { transform: rotate(360deg); }
+        }
+        @keyframes radar-pulse {
+          0%   { opacity: 0.3; }
+          50%  { opacity: 0.6; }
+          100% { opacity: 0.3; }
+        }
+        .radar-circle-pulse {
+          animation: radar-pulse 2.4s ease-in-out infinite;
         }
       `}</style>
     </div>

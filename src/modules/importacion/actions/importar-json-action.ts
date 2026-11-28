@@ -12,7 +12,7 @@
 
 import { auth } from "@/shared/auth/nextauth"
 import { prisma } from "@/shared/database/prisma"
-import { ROLES_CONFIG } from "@/config/roles"
+import { tienePermisoEfectivo } from "@/shared/security/permisos-efectivos"
 import { auditService } from "@/shared/security/audit-service"
 import { mensajeError } from "@/shared/utils/errores"
 import { importarValidator } from "../validators/importacion-validator"
@@ -41,7 +41,7 @@ export async function importarJsonAction(input: unknown): Promise<{
     if (!session?.user) {
       return { success: false, error: "No autenticado" }
     }
-    if (!ROLES_CONFIG.tienePermiso(session.user.role ?? "", "configuracion.manage")) {
+    if (!tienePermisoEfectivo(session.user, "configuracion.manage")) {
       return { success: false, error: "No autorizado. Solo administradores pueden importar JSON." }
     }
 

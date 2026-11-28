@@ -5,7 +5,9 @@ import { usePathname } from "next/navigation"
 import { useSession } from "next-auth/react"
 import Image from "next/image"
 import { cn } from "@/lib/utils"
+import { ROLES_CONFIG } from "@/config/roles"
 import { SignOutButton } from "@/components/sign-out-button"
+import { useScrapingActivo } from "@/components/scraping-indicator"
 import {
   LayoutDashboard,
   Building2,
@@ -161,6 +163,8 @@ export function Sidebar({ isMobileOpen = false, onCloseMobile }: SidebarProps) {
   const pathname = usePathname()
   const { data: session } = useSession()
   const [openMenus, setOpenMenus] = useState<Set<string>>(new Set())
+  // Badge "Datos" mientras hay un scraping corriendo en segundo plano
+  const { ejecutando: scrapingActivo } = useScrapingActivo()
 
   const userRole = session?.user?.role || "VALUADOR"
   const userPermisos = session?.user?.permisos
@@ -169,12 +173,13 @@ export function Sidebar({ isMobileOpen = false, onCloseMobile }: SidebarProps) {
   const tieneAccesoModulo = (modulo: string | null | undefined): boolean => {
     // Items sin módulo asignado (ej. Dashboard) se filtran por rol
     if (!modulo) return true
-    // Si hay permisos individuales en sesión, usarlos
+    // Misma resolución que el servidor (tienePermisoEfectivo): módulo presente
+    // en los permisos individuales → decide en exclusiva; ausente → matriz RBAC.
+    // (El fallback anterior devolvía true: mostraba módulos que el servidor niega.)
     if (userPermisos && userPermisos[modulo]) {
       return userPermisos[modulo].read === true
     }
-    // Fallback: si no hay permisos en sesión, permitir (los Server Actions validan igualmente)
-    return true
+    return ROLES_CONFIG.tienePermiso(userRole, `${modulo}.read`)
   }
 
   // Filtrar menú según permisos y rol
@@ -299,6 +304,17 @@ export function Sidebar({ isMobileOpen = false, onCloseMobile }: SidebarProps) {
                     >
                       {item.title}
                     </p>
+
+                    {/* Badge de scraping activo en el módulo Datos */}
+                    {item.id === "datos" && scrapingActivo && (
+                      <span
+                        title="Scraping en ejecución"
+                        className="flex-shrink-0 relative flex h-2.5 w-2.5 mr-1"
+                      >
+                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#FAB90E] opacity-75" />
+                        <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-[#FAB90E]" />
+                      </span>
+                    )}
 
                     {hasSubItems && (
                       <div className="flex-shrink-0">

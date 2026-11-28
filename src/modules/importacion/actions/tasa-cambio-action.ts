@@ -13,7 +13,7 @@ import { spawn } from "child_process"
 import path from "path"
 import { auth } from "@/shared/auth/nextauth"
 import { prisma } from "@/shared/database/prisma"
-import { ROLES_CONFIG } from "@/config/roles"
+import { tienePermisoEfectivo } from "@/shared/security/permisos-efectivos"
 import { auditService } from "@/shared/security/audit-service"
 
 /** Clave del parámetro de tasa en la tabla parametros_avaluo */
@@ -34,6 +34,11 @@ function binPython(): string {
   return process.env.PYTHON_BIN || (process.platform === "win32" ? "python" : "python3")
 }
 
+/** Timeout del scraper del BCB (ms): sin esto, un script colgado deja la action esperando indefinidamente */
+const BCB_TIMEOUT_MS = 30_000
+/** Tope de salida acumulada (stdout/stderr) para no crecer sin límite */
+const SALIDA_MAX = 64_000
+
 /** Ejecuta el scraper del BCB y parsea "TASA:<número>" de su stdout */
 function ejecutarScraperBcb(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -48,16 +53,34 @@ function ejecutarScraperBcb(): Promise<number> {
     })
     let salida = ""
     let err = ""
-    proc.stdout?.on("data", (c: Buffer) => (salida += c.toString("utf-8")))
-    proc.stderr?.on("data", (c: Buffer) => (err += c.toString("utf-8")))
-    proc.on("error", (e) => reject(new Error(`No se pudo ejecutar Python: ${e.message}`)))
+    let terminado = false
+    proc.stdout?.on("data", (c: Buffer) => {
+      if (salida.length < SALIDA_MAX) salida += c.toString("utf-8")
+    })
+    proc.stderr?.on("data", (c: Buffer) => {
+      if (err.length < SALIDA_MAX) err += c.toString("utf-8")
+    })
+    const terminar = (fn: () => void) => {
+      if (terminado) return
+      terminado = true
+      clearTimeout(timer)
+      fn()
+    }
+    // Kill duro si el script se cuelga (red caída, captcha, etc.)
+    const timer = setTimeout(() => {
+      proc.kill("SIGKILL")
+      terminar(() => reject(new Error(`El scraper del BCB excedió ${BCB_TIMEOUT_MS / 1000}s y fue cancelado`)))
+    }, BCB_TIMEOUT_MS)
+    proc.on("error", (e) => terminar(() => reject(new Error(`No se pudo ejecutar Python: ${e.message}`))))
     proc.on("close", (code) => {
-      const m = salida.match(/TASA:(\d+(?:\.\d+)?)/)
-      if (code === 0 && m) {
-        resolve(parseFloat(m[1]))
-      } else {
-        reject(new Error(err.trim() || `El scraper del BCB terminó con código ${code}`))
-      }
+      terminar(() => {
+        const m = salida.match(/TASA:(\d+(?:\.\d+)?)/)
+        if (code === 0 && m) {
+          resolve(parseFloat(m[1]))
+        } else {
+          reject(new Error(err.trim() || `El scraper del BCB terminó con código ${code}`))
+        }
+      })
     })
   })
 }
@@ -73,7 +96,7 @@ export async function obtenerTasaCambioAction(): Promise<{
     if (!session?.user) {
       return { success: false, error: "No autenticado" }
     }
-    if (!ROLES_CONFIG.tienePermiso(session.user.role, "configuracion.manage")) {
+    if (!tienePermisoEfectivo(session.user, "configuracion.manage")) {
       return { success: false, error: "No autorizado. Solo administradores pueden importar JSON." }
     }
 

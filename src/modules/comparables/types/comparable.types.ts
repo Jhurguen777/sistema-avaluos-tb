@@ -42,4 +42,8 @@ export interface ComparableCercanoDTO {
   lng: number
   distanciaMetros: number
   precioM2: number | null
+  /** Categoría del producto (CASA, DEPARTAMENTO, TERRENO, …) — null si el registro no la tiene */
+  categoria: string | null
+  /** Operación del comparable (VENTA, ALQUILER, ANTICRETICO) */
+  operacion: string | null
 }

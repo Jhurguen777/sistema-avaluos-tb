@@ -1,11 +1,13 @@
 "use client"
 
 import { useState, useEffect, useRef } from "react"
+import { useSession } from "next-auth/react"
 import { Card } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
 import { Upload, FileText, Trash2, Loader2, Download } from "lucide-react"
 import { toast } from "@/components/ui/use-toast"
+import { tienePermisoEfectivo } from "@/shared/security/permisos-efectivos"
 import {
   subirDocumentoAction,
   listarDocumentosAction,
@@ -22,16 +24,43 @@ const TIPOS: { value: TipoDocumento; label: string }[] = [
   { value: "OTRO", label: "Otro" },
 ]
 
-export function DocumentosAvaluo({ avaluoId }: { avaluoId: string }) {
+export function DocumentosAvaluo({
+  avaluoId,
+  createdBy,
+}: {
+  avaluoId: string
+  /** Creador del avalúo: para calcular dueño y espejar los guards del servidor */
+  createdBy?: string | null
+}) {
+  const { data: session } = useSession()
+  const esDueno = createdBy != null && createdBy === session?.user?.id
+  // Espejo exacto de puedeModificarArchivos (documento-action.ts):
+  // dueño, 'documentos.create/delete' efectivo, o 'avaluos.update' efectivo
+  const puedeSubir =
+    esDueno ||
+    tienePermisoEfectivo(session?.user, "documentos.create") ||
+    tienePermisoEfectivo(session?.user, "avaluos.update")
+  const puedeEliminar =
+    esDueno ||
+    tienePermisoEfectivo(session?.user, "documentos.delete") ||
+    tienePermisoEfectivo(session?.user, "avaluos.update")
   const [documentos, setDocumentos] = useState<any[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [uploading, setUploading] = useState(false)
+  /** Error del listado (ej. sin autorización): se muestra y se oculta el formulario */
+  const [errorListado, setErrorListado] = useState<string | null>(null)
   const [tipo, setTipo] = useState<TipoDocumento>("FOLIO_REAL")
   const fileRef = useRef<HTMLInputElement>(null)
 
   const load = async () => {
     const res = await listarDocumentosAction(avaluoId)
-    if (res.success && res.data) setDocumentos(res.data)
+    if (res.success && res.data) {
+      setDocumentos(res.data)
+      setErrorListado(null)
+    } else if (!res.success) {
+      setErrorListado(res.error || "No autorizado para ver los documentos de este avalúo")
+      setDocumentos([])
+    }
     setIsLoading(false)
   }
 
@@ -85,7 +114,16 @@ export function DocumentosAvaluo({ avaluoId }: { avaluoId: string }) {
           <h3 className="text-lg font-semibold text-white">Documentos ({documentos.length})</h3>
         </div>
 
-        {/* Formulario de subida */}
+        {/* Sin autorización: banner de error y sin formulario ni lista */}
+        {errorListado ? (
+          <div className="flex items-center gap-2 p-3 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-300 text-sm">
+            <FileText className="w-4 h-4 shrink-0" />
+            {errorListado}
+          </div>
+        ) : (
+        <>
+        {/* Formulario de subida: oculto si el servidor lo rechazaría */}
+        {puedeSubir && (
         <form onSubmit={handleUpload} className="grid grid-cols-1 sm:grid-cols-[1fr_auto_auto] gap-3 mb-5">
           <div className="space-y-1.5">
             <Label htmlFor="tipo-doc" className="text-xs text-slate-400">Tipo</Label>
@@ -117,6 +155,7 @@ export function DocumentosAvaluo({ avaluoId }: { avaluoId: string }) {
             </Button>
           </div>
         </form>
+        )}
 
         {/* Lista de documentos */}
         {isLoading ? (
@@ -158,17 +197,21 @@ export function DocumentosAvaluo({ avaluoId }: { avaluoId: string }) {
                   >
                     <Download className="w-4 h-4" />
                   </a>
-                  <button
-                    onClick={() => handleDelete(doc.id)}
-                    className="p-2 text-slate-400 hover:text-red-400 transition-colors"
-                    title="Eliminar"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                  {puedeEliminar && (
+                    <button
+                      onClick={() => handleDelete(doc.id)}
+                      className="p-2 text-slate-400 hover:text-red-400 transition-colors"
+                      title="Eliminar"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
                 </div>
               )
             })}
           </div>
+        )}
+        </>
         )}
       </div>
     </Card>

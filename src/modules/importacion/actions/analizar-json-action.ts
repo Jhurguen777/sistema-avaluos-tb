@@ -8,7 +8,7 @@
 "use server"
 
 import { auth } from "@/shared/auth/nextauth"
-import { ROLES_CONFIG } from "@/config/roles"
+import { tienePermisoEfectivo } from "@/shared/security/permisos-efectivos"
 import { importacionService } from "../services/importacion-service"
 import type { AnalizarJsonResult } from "../types/importacion.types"
 import { mensajeError } from '@/shared/utils/errores'
@@ -31,7 +31,7 @@ export async function analizarJsonAction(
     if (!session?.user) {
       return { success: false, error: "No autenticado" }
     }
-    if (!ROLES_CONFIG.tienePermiso(session.user.role ?? "", "configuracion.manage")) {
+    if (!tienePermisoEfectivo(session.user, "configuracion.manage")) {
       return { success: false, error: "No autorizado. Solo administradores pueden importar JSON." }
     }
 

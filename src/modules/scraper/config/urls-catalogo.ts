@@ -140,12 +140,70 @@ const CATALOGO_REMAX: UrlCatalogo[] = [
   },
 ]
 
+// ---------------------------------------------------------------------------
+// ALFA — URLs reales (venta, alfaurl.md). El filtro departamento_id cubre
+// los 9 departamentos; la paginación la maneja el script (page=N).
+// ---------------------------------------------------------------------------
+
+/** Filtro de departamentos compartido por todas las URLs de ALFA */
+const ALFA_DEPARTAMENTOS = "1%2C2%2C4%2C3%2C5%2C8%2C7%2C6%2C9"
+
+function urlAlfa(tipoInmuebleId: string, subtipoId?: string): string {
+  const subtipo = subtipoId ? `&subtipo_id=${subtipoId}` : ""
+  return `https://alfa.bo/propiedades?tipo_operacion_id=1&tipo_inmueble_id=${tipoInmuebleId}${subtipo}&departamento_id=${ALFA_DEPARTAMENTOS}&page=1`
+}
+
+const CATALOGO_ALFA: UrlCatalogo[] = [
+  {
+    id: "ALFA-CASA",
+    fuente: "ALFA",
+    categoria: "CASA",
+    etiqueta: "ALFA · Casas en venta",
+    descripcion: "Venta · casa (los 9 departamentos)",
+    url: urlAlfa("2", "1%2C28%2C2"),
+  },
+  {
+    id: "ALFA-DEPARTAMENTO",
+    fuente: "ALFA",
+    categoria: "DEPARTAMENTO",
+    etiqueta: "ALFA · Departamentos en venta",
+    descripcion: "Venta · departamento (los 9 departamentos)",
+    url: urlAlfa("1", "6%2C3"),
+  },
+  {
+    id: "ALFA-TERRENO",
+    fuente: "ALFA",
+    categoria: "TERRENO",
+    etiqueta: "ALFA · Terrenos en venta",
+    descripcion: "Venta · terreno (los 9 departamentos)",
+    url: urlAlfa("3", "8%2C10%2C11"),
+  },
+  {
+    id: "ALFA-LOCAL_COMERCIAL",
+    fuente: "ALFA",
+    categoria: "LOCAL_COMERCIAL",
+    etiqueta: "ALFA · Locales comerciales en venta",
+    descripcion: "Venta · local comercial (los 9 departamentos)",
+    url: urlAlfa("5"),
+  },
+  {
+    id: "ALFA-OFICINA",
+    fuente: "ALFA",
+    categoria: "OFICINA",
+    etiqueta: "ALFA · Oficinas en venta",
+    descripcion: "Venta · oficina (los 9 departamentos)",
+    url: urlAlfa("4", "12"),
+  },
+]
+
 /** Devuelve el catálogo de una fuente */
 export function catalogoPorFuente(fuente: ScraperFuente): UrlCatalogo[] {
-  return fuente === "C21" ? CATALOGO_C21 : CATALOGO_REMAX
+  if (fuente === "C21") return CATALOGO_C21
+  if (fuente === "ALFA") return CATALOGO_ALFA
+  return CATALOGO_REMAX
 }
 
 /** Busca una URL del catálogo por su id */
 export function urlCatalogoPorId(id: string): UrlCatalogo | undefined {
-  return [...CATALOGO_C21, ...CATALOGO_REMAX].find((u) => u.id === id)
+  return [...CATALOGO_C21, ...CATALOGO_REMAX, ...CATALOGO_ALFA].find((u) => u.id === id)
 }

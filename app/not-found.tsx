@@ -13,10 +13,10 @@ export default function NotFound() {
         <p className="text-muted-foreground">
           La página que buscas no existe o fue movida.
         </p>
-        <Link href="/dashboard">
+        <Link href="/home">
           <Button className="bg-primary hover:bg-primary/90">
             <Home className="w-4 h-4 mr-2" />
-            Ir al Dashboard
+            Ir al inicio
           </Button>
         </Link>
       </div>

@@ -3,8 +3,9 @@
 import { useState, useEffect } from "react"
 import dynamic from "next/dynamic"
 import { useParams, useRouter } from "next/navigation"
+import { useSession } from "next-auth/react"
 import Link from "next/link"
-import { toPng } from "html-to-image"
+import html2canvas from "html2canvas"
 import { Card } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import {
@@ -23,11 +24,13 @@ import {
   Map as MapIcon,
 } from "lucide-react"
 import { toast } from "@/components/ui/use-toast"
+import { tienePermisoEfectivo } from "@/shared/security/permisos-efectivos"
 import { getAvaluoAction, cambiarEstadoAvaluoAction, eliminarAvaluoAction, obtenerDatosPdfAction } from "@/modules/avaluos/actions"
 import type { DatosPdfAvaluo } from "@/modules/avaluos/actions"
 import { obtenerRadarAction, generarRadarAction, eliminarEquipamientoAction } from "@/modules/radar/actions"
 import type { AvaluoDetalleDTO } from "@/modules/avaluos/types/avaluo.types"
-import { generarPDFAvaluo, descargarPDF, type DatosAvaluo } from "@/lib/generar-pdf"
+import { generarPDFAvaluo, descargarPDF, descargarPDFBytes, type DatosAvaluo } from "@/lib/generar-pdf"
+import { adjuntarAnexos, type AnexoDocumento } from "@/lib/generar-anexos"
 import { AVALUO_CONFIG, generarAnalisisEntorno } from "@/config/avaluo"
 import { PRODUCT_CATEGORY_LABELS } from "@/constants/tipos-inmueble"
 import { DocumentosAvaluo } from "@/components/avaluos/documentos-avaluo"
@@ -87,6 +90,13 @@ export default function AvaluoDetallePage() {
   const params = useParams()
   const router = useRouter()
   const id = String(params.id)
+  const { data: session } = useSession()
+
+  // Aprobar/Rechazar es exclusivo de roles con 'avaluos.approve' (solo ADMIN
+  // en la matriz RBAC). Se valida igual en el servidor (avaluo-action.ts).
+  const puedeAprobar = tienePermisoEfectivo(session?.user, "avaluos.approve")
+  // Eliminar también es exclusivo de ADMIN en el servidor (avaluos.delete)
+  const puedeEliminar = tienePermisoEfectivo(session?.user, "avaluos.delete")
 
   const [detalle, setDetalle] = useState<AvaluoDetalleDTO | null>(null)
   const [isLoading, setIsLoading] = useState(true)
@@ -106,6 +116,11 @@ export default function AvaluoDetallePage() {
   // Equipamientos visibles = todos los del radar menos los excluidos
   const equipamientosVisibles =
     (radarEntorno?.equipamientos ?? []).filter((e) => !excluidosEquipamientos.has(e.id))
+
+  // Transiciones intermedias (revisión/borrador): dueño del avalúo o permiso
+  // efectivo de avaluos.update — espejo del guard del servidor (avaluo-action)
+  const puedeModificarEstado =
+    detalle?.createdBy === session?.user?.id || tienePermisoEfectivo(session?.user, "avaluos.update")
 
   /** Carga el radar desde la BD */
   const cargarRadar = async () => {
@@ -318,18 +333,21 @@ export default function AvaluoDetallePage() {
         ])
         // Margen breve para el pintado final de marcadores/anillos
         await new Promise((r) => setTimeout(r, 300))
+        // Captura con html2canvas: rasterizador propio (sin foreignObject),
+        // dibuja bordes, anillos y texto correctamente (html-to-image
+        // rasterizaba mal los box-shadow/SVG-text de los marcadores)
         try {
-          if (w.__mapaUbicacionRef) mapaUbicacion = await toPng(w.__mapaUbicacionRef, { cacheBust: true, pixelRatio: 2 })
+          mapaUbicacion = await capturarElemento(w.__mapaUbicacionRef)
         } catch (e) {
           console.error("Error capturando mapa ubicación:", e)
         }
         try {
-          if (w.__mapaRadarRef) mapaRadar = await toPng(w.__mapaRadarRef, { cacheBust: true, pixelRatio: 2 })
+          mapaRadar = await capturarElemento(w.__mapaRadarRef)
         } catch (e) {
           console.error("Error capturando radar:", e)
         }
         try {
-          if (w.__mapaEquipamientosRef) mapaEquipamientos = await toPng(w.__mapaEquipamientosRef, { cacheBust: true, pixelRatio: 2 })
+          mapaEquipamientos = await capturarElemento(w.__mapaEquipamientosRef)
         } catch (e) {
           console.error("Error capturando mapa equipamientos:", e)
         }
@@ -338,10 +356,59 @@ export default function AvaluoDetallePage() {
       // 3) Convertir fotos del inmueble a dataURLs cuadrados (cover)
       const fotos = await cargarFotosCuadradas(datos.fotos.slice(0, 8).map((f) => f.url), 320)
 
+      // 3.5) Descargar el contenido de los documentos del expediente (anexos)
+      const anexosCargados: Array<{
+        doc: DatosPdfAvaluo["documentos"][number]
+        clase: "pdf" | "imagen"
+        formato?: "png" | "jpg"
+        bytes: Uint8Array
+      }> = []
+      for (const d of datos.documentos) {
+        if (d.tipo === "AVALUO_PDF") continue
+        try {
+          const res = await fetch(`/api/archivos/${d.id}`)
+          if (!res.ok) throw new Error(`HTTP ${res.status}`)
+          const raw = new Uint8Array(await res.arrayBuffer())
+          const mime = (d.mimeType || res.headers.get("content-type") || "").toLowerCase()
+          if (mime === "application/pdf") {
+            anexosCargados.push({ doc: d, clase: "pdf", bytes: raw })
+          } else if (mime === "image/png") {
+            anexosCargados.push({ doc: d, clase: "imagen", formato: "png", bytes: raw })
+          } else if (mime === "image/jpeg" || mime === "image/jpg") {
+            anexosCargados.push({ doc: d, clase: "imagen", formato: "jpg", bytes: raw })
+          } else if (mime.startsWith("image/")) {
+            // webp/gif/avif: convertir a JPEG vía canvas para poder anexar
+            const blob = new Blob([raw as BlobPart], { type: mime })
+            const bmp = await createImageBitmap(blob)
+            const canvas = document.createElement("canvas")
+            canvas.width = bmp.width
+            canvas.height = bmp.height
+            canvas.getContext("2d")!.drawImage(bmp, 0, 0)
+            const jpegBlob = await new Promise<Blob>((resolve, reject) =>
+              canvas.toBlob(
+                (b) => (b ? resolve(b) : reject(new Error("toBlob falló"))),
+                "image/jpeg",
+                0.92,
+              ),
+            )
+            anexosCargados.push({
+              doc: d,
+              clase: "imagen",
+              formato: "jpg",
+              bytes: new Uint8Array(await jpegBlob.arrayBuffer()),
+            })
+          }
+        } catch (e) {
+          console.error("No se pudo cargar documento para el anexo:", d.nombreArchivo, e)
+        }
+      }
+      const numeroAnexoPorId = new Map<string, number>()
+      anexosCargados.forEach((a, i) => numeroAnexoPorId.set(a.doc.id, i + 1))
+
       // 4) Cargar logos como dataURL
       const [logoIzquierdo, logoDerecho] = await Promise.all([
-        cargarImagenDataUrl("/logoalfa.png").catch(() => undefined),
-        cargarImagenDataUrl("/recurso2analityc2.png").catch(() => undefined),
+        cargarImagenDataUrl("/logo-365soft-icono-blanco.png").catch(() => undefined),
+        cargarImagenDataUrl("/logo-365soft-icono-blanco.png").catch(() => undefined),
       ])
 
       // 5) Cálculos de depreciación / vida útil.
@@ -465,12 +532,38 @@ export default function AvaluoDetallePage() {
           nombre: e.nombre,
           direccion: e.direccion,
           distancia: e.distancia,
+          lat: e.lat,
+          lng: e.lng,
         })),
         analisisEntorno,
+
+        documentos: datos.documentos.map((d) => ({
+          tipo: d.tipo,
+          nombreArchivo: d.nombreArchivo,
+          descripcion: d.descripcion,
+          fecha: new Date(d.fecha).toLocaleDateString("es-BO"),
+          anexo: numeroAnexoPorId.get(d.id),
+        })),
       }
 
       const doc = generarPDFAvaluo(datosPdf)
-      descargarPDF(doc, `${datos.codigo}.pdf`)
+
+      if (anexosCargados.length > 0) {
+        // Fusionar el informe con el contenido real de los documentos
+        const anexos: AnexoDocumento[] = anexosCargados.map((a, i) => ({
+          numero: i + 1,
+          tipo: a.doc.tipo,
+          nombreArchivo: a.doc.nombreArchivo,
+          fecha: new Date(a.doc.fecha).toLocaleDateString("es-BO"),
+          clase: a.clase,
+          formatoImagen: a.formato,
+          bytes: a.bytes,
+        }))
+        const fusionado = await adjuntarAnexos(doc.output("arraybuffer"), anexos)
+        descargarPDFBytes(fusionado, `${datos.codigo}.pdf`)
+      } else {
+        descargarPDF(doc, `${datos.codigo}.pdf`)
+      }
       toast.success("PDF generado")
     } catch (error: any) {
       console.error("Error generando PDF:", error)
@@ -544,19 +637,19 @@ export default function AvaluoDetallePage() {
           {detalle && (
             <EditarAvaluoDialog avaluoId={detalle.id} detalle={detalle} onActualizado={recargar} />
           )}
-          {editable && (
+          {editable && puedeEliminar && (
             <Button onClick={eliminarAvaluo} disabled={cambiando} variant="outline" className="border-red-800/50 text-red-400 hover:bg-red-950/40">
               {cambiando ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Trash2 className="w-4 h-4 mr-2" />}
               Eliminar
             </Button>
           )}
-          {detalle.estado === "BORRADOR" && (
+          {detalle.estado === "BORRADOR" && puedeModificarEstado && (
             <Button onClick={() => cambiarEstado("EN_REVISION")} disabled={cambiando} className="bg-yellow-500 hover:bg-yellow-600">
               {cambiando ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Send className="w-4 h-4 mr-2" />}
               Enviar a Revisión
             </Button>
           )}
-          {detalle.estado === "EN_REVISION" && (
+          {detalle.estado === "EN_REVISION" && puedeAprobar && (
             <>
               <Button onClick={() => cambiarEstado("APROBADO")} disabled={cambiando} className="bg-green-500 hover:bg-green-600">
                 {cambiando ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <CheckCircle className="w-4 h-4 mr-2" />}
@@ -568,7 +661,13 @@ export default function AvaluoDetallePage() {
               </Button>
             </>
           )}
-          {detalle.estado === "RECHAZADO" && (
+          {detalle.estado === "EN_REVISION" && !puedeAprobar && (
+            <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-yellow-500/10 border border-yellow-500/30 text-yellow-400 text-sm">
+              <Clock className="w-4 h-4 shrink-0" />
+              En revisión — pendiente de aprobación por el administrador
+            </div>
+          )}
+          {detalle.estado === "RECHAZADO" && puedeModificarEstado && (
             <Button onClick={() => cambiarEstado("BORRADOR")} disabled={cambiando} variant="outline" className="border-slate-700 text-white hover:bg-slate-800">
               Volver a Borrador
             </Button>
@@ -714,7 +813,7 @@ export default function AvaluoDetallePage() {
       )}
 
       {/* Documentos */}
-      <DocumentosAvaluo avaluoId={detalle.id} />
+      <DocumentosAvaluo avaluoId={detalle.id} createdBy={detalle.createdBy} />
 
       {/* Mapa con ubicación + equipamientos (capturable para PDF) */}
       {(() => {
@@ -841,6 +940,23 @@ async function cargarImagenDataUrl(url: string): Promise<string> {
     reader.onerror = reject
     reader.readAsDataURL(blob)
   })
+}
+
+/**
+ * Captura un elemento del DOM a PNG con html2canvas (motor de render propio,
+ * sin foreignObject): dibuja correctamente bordes, anillos y texto de los
+ * marcadores. Escala 2 para nitidez de impresión; useCORS para los tiles
+ * satelitales de Esri.
+ */
+async function capturarElemento(el: HTMLElement | undefined): Promise<string | undefined> {
+  if (!el) return undefined
+  const canvas = await html2canvas(el, {
+    useCORS: true,
+    scale: 2,
+    backgroundColor: "#0f1e47",
+    logging: false,
+  })
+  return canvas.toDataURL("image/png")
 }
 
 /**

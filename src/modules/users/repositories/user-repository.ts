@@ -5,6 +5,8 @@
 
 import { prisma } from "@/shared/database/prisma"
 import { User, Role } from "@prisma/client"
+import type { Prisma } from "@prisma/client"
+import type { PermisosUsuario } from "@/config/modulos-permisos"
 
 export interface CreateUserInput {
   email: string
@@ -20,6 +22,8 @@ export interface UpdateUserInput {
   password?: string
   role?: Role
   isActive?: boolean
+  /** Mapa de permisos granulares (Json). Al cambiar rol, el service siembra los defaults del nuevo rol. */
+  permisos?: PermisosUsuario
 }
 
 export const userRepository = {
@@ -73,9 +77,16 @@ export const userRepository = {
    * Actualizar usuario
    */
   async update(id: string, data: UpdateUserInput): Promise<any> {
+    const { permisos, ...resto } = data
     return await prisma.user.update({
       where: { id },
-      data,
+      data: {
+        ...resto,
+        // Permisos granulares: cast a InputJsonValue (el mapa es JSON válido)
+        ...(permisos !== undefined
+          ? { permisos: permisos as unknown as Prisma.InputJsonValue }
+          : {}),
+      },
       select: {
         id: true,
         email: true,

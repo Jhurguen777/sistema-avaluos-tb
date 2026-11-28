@@ -19,9 +19,18 @@ import type {
   ScraperPeticionItem,
 } from "../types/scraper.types"
 
-/** Detecta la fuente desde la URL (para elegir el script) */
+/** Detecta la fuente desde el hostname de la URL (para elegir el script).
+ *  Mismo criterio que el validador (whitelist de dominios); el fallback C21
+ *  solo se alcanza con URLs inválidas, que el validador ya descarta antes. */
 function fuenteDeUrl(url: string): ScraperFuente {
-  return url.includes("remax.bo") ? "REMAX" : "C21"
+  try {
+    const hostname = new URL(url).hostname.toLowerCase()
+    if (hostname === "alfa.bo" || hostname.endsWith(".alfa.bo")) return "ALFA"
+    if (hostname === "remax.bo" || hostname.endsWith(".remax.bo")) return "REMAX"
+    return "C21"
+  } catch {
+    return "C21"
+  }
 }
 
 /** Job interno con estado vivo del proceso */
@@ -33,13 +42,22 @@ interface JobInterno {
   detenerSolicitado: boolean
   /** Ejecuta el siguiente item pendiente */
   ejecutarSiguiente: () => void
+  /** Callback al finalizar el lote (libera el lock en BD) */
+  alFinalizar?: () => Promise<void> | void
 }
 
 /** Mapa de script por fuente (whitelist fija: nunca rutas arbitrarias) */
 const SCRIPTS: Record<ScraperFuente, string> = {
   C21: "c21_scraper_flexible.py",
   REMAX: "remax_scraper_flexible.py",
+  ALFA: "alfa_scraper.py",
 }
+
+/** Límite de páginas para ALFA (argv[2] del script; configurable con env) */
+const MAX_PAGINAS_ALFA = (() => {
+  const v = parseInt(process.env.SCRAPER_ALFA_MAX_PAGINAS || "40", 10)
+  return Number.isFinite(v) && v > 0 ? v : 40
+})()
 
 /**
  * Límite duro de ejecución por item (minutos), configurable con SCRAPER_LIMITE_MIN.
@@ -50,6 +68,11 @@ const LIMITE_MIN_POR_ITEM = (() => {
   const v = parseInt(process.env.SCRAPER_LIMITE_MIN || "30", 10)
   return Number.isFinite(v) && v > 0 ? v : 30
 })()
+
+/** Límite por item en minutos, expuesto para el cálculo del TTL del lock en BD */
+export function limitesMinPorItem(): number {
+  return LIMITE_MIN_POR_ITEM
+}
 
 /** Límite duro de ejecución por item: LIMITE_MIN_POR_ITEM minutos */
 const LIMITE_MS_POR_ITEM = LIMITE_MIN_POR_ITEM * 60 * 1000
@@ -119,8 +142,9 @@ class ScraperRunner {
     return { ...job.info, logs: [...job.info.logs] }
   }
 
-  /** Inicia un job (individual o lote). Lanza Error si ya hay uno en ejecución. */
-  iniciar(items: ScraperPeticionItem[]): ScraperJobInfo {
+  /** Inicia un job (individual o lote). Lanza Error si ya hay uno en ejecución.
+   *  `alFinalizar` (opcional) se invoca al cerrar el lote — ej. liberar el lock en BD. */
+  iniciar(items: ScraperPeticionItem[], alFinalizar?: () => Promise<void> | void): ScraperJobInfo {
     const enCurso = this.jobActivo()
     if (enCurso) {
       throw new Error(
@@ -152,6 +176,7 @@ class ScraperRunner {
       proc: null,
       detenerSolicitado: false,
       ejecutarSiguiente: () => {},
+      alFinalizar,
     }
     this.jobs.set(id, job)
     this.ultimoId = id
@@ -195,7 +220,9 @@ class ScraperRunner {
       let limiteExcedido = false
       // Script por ruta ABSOLUTA: el cwd es scraper-output/ (donde el script escribe),
       // así que un nombre relativo haría que Python lo busque dentro de scraper-output/.
-      const proc = spawn(binPython(), [path.join(rutaScripts(), SCRIPTS[fuente]), item.url], {
+      // ALFA recibe además argv[2] = máximo de páginas (acota su fase de listado).
+      const argsAlfa = fuente === "ALFA" ? [String(MAX_PAGINAS_ALFA)] : []
+      const proc = spawn(binPython(), [path.join(rutaScripts(), SCRIPTS[fuente]), item.url, ...argsAlfa], {
         cwd: rutaSalidaScraper(),
         stdio: ["ignore", "pipe", "pipe"], // stdin ignorado: nunca llamar input()
         env: {
@@ -220,6 +247,9 @@ class ScraperRunner {
           // Progreso en vivo del item (líneas impresas por los scripts Python)
           let m = linea.match(/^PÁGINA (\d+)/)
           if (m) item.paginaActual = parseInt(m[1], 10)
+          // ALFA: "--- Página N ---"
+          m = linea.match(/^--- Página (\d+) ---$/)
+          if (m) item.paginaActual = parseInt(m[1], 10)
           m = linea.match(/^last_page: (\d+)/)
           if (m) {
             // RE/MAX: total de páginas exacto reportado por su API
@@ -239,6 +269,13 @@ class ScraperRunner {
           }
           m = linea.match(/^Total acumulado: (\d+)/)
           if (m) item.propsAcumuladas = parseInt(m[1], 10)
+          // ALFA fase 2: visita cada página individual por coordenadas
+          m = linea.match(/^Coordenadas extraídas: (\d+)\/(\d+)/)
+          if (m) {
+            item.paginaActual = parseInt(m[1], 10)
+            item.paginasTotales = parseInt(m[2], 10)
+            item.paginasEstimadas = false
+          }
         }
       }
       proc.stdout?.setEncoding("utf-8")
@@ -252,6 +289,12 @@ class ScraperRunner {
         const matchTotal = texto.match(/Propiedades únicas extraídas:\s*(\d+)/g)
         if (matchTotal && matchTotal.length > 0) {
           const ultimo = matchTotal[matchTotal.length - 1]
+          item.totalPropiedades = parseInt(ultimo.replace(/\D/g, ""), 10)
+        }
+        // ALFA: "[OK] Total de propiedades únicas: N"
+        const matchTotalAlfa = texto.match(/Total de propiedades únicas:\s*(\d+)/g)
+        if (matchTotalAlfa && matchTotalAlfa.length > 0) {
+          const ultimo = matchTotalAlfa[matchTotalAlfa.length - 1]
           item.totalPropiedades = parseInt(ultimo.replace(/\D/g, ""), 10)
         }
         // El script imprime la ruta relativa a su cwd (scraper-output/)
@@ -357,6 +400,19 @@ class ScraperRunner {
     job.ejecutarSiguiente = () => {}
     // Liberar memoria de jobs terminados antiguos (conserva los últimos 10)
     this.limpiarAntiguos()
+
+    // Callback de cierre (ej. liberar el lock en BD) — sin bloquear el hilo
+    if (job.alFinalizar) {
+      const cb = job.alFinalizar
+      job.alFinalizar = undefined
+      try {
+        void Promise.resolve(cb()).catch((e) =>
+          console.error("Error en el callback de finalización del scraper:", e),
+        )
+      } catch (e) {
+        console.error("Error en el callback de finalización del scraper:", e)
+      }
+    }
   }
 
   /** Consulta un job por id; sin id devuelve el último creado */

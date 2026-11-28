@@ -313,3 +313,43 @@ export function getRateLimitStats() {
     config: DEFAULT_CONFIG,
   }
 }
+
+// === Throttle genérico (ventana fija) para acciones costosas ===
+// Ej.: consultas a servicios de terceros (Overpass/OpenStreetMap) donde el
+// abuso puede provocar un baneo de la IP del servidor para TODOS los usuarios.
+
+const throttles = new Map<string, { count: number; windowStart: number }>()
+
+/**
+ * Límite de frecuencia genérico por clave (ventana fija, en memoria).
+ * Retorna si la acción está permitida y, si no, cuántos segundos deben pasar
+ * antes de reintentar. Uso: limitarPorClave(`overpass:${userId}`, 10, 60_000).
+ */
+export function limitarPorClave(
+  clave: string,
+  maxPorVentana: number,
+  ventanaMs: number,
+): { permitido: boolean; reintentoEnSeg: number } {
+  const now = Date.now()
+  const entry = throttles.get(clave)
+
+  // Sin entrada o ventana expirada → nueva ventana
+  if (!entry || now - entry.windowStart >= ventanaMs) {
+    throttles.set(clave, { count: 1, windowStart: now })
+    // Limpieza oportunista si el mapa creció mucho
+    if (throttles.size > 1000) {
+      for (const [k, e] of throttles) {
+        if (now - e.windowStart >= ventanaMs) throttles.delete(k)
+      }
+    }
+    return { permitido: true, reintentoEnSeg: 0 }
+  }
+
+  if (entry.count >= maxPorVentana) {
+    const reintentoEnSeg = Math.ceil((ventanaMs - (now - entry.windowStart)) / 1000)
+    return { permitido: false, reintentoEnSeg }
+  }
+
+  entry.count++
+  return { permitido: true, reintentoEnSeg: 0 }
+}

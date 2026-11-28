@@ -63,8 +63,8 @@ export default function LoginPage() {
             <div className="flex flex-col items-center justify-center space-y-6">
               <div className="relative">
                 <img
-                  src="/recurso2analityc2.png"
-                  alt="Recurso 2Analytics Logo"
+                  src="/logo-365soft-portada-blanco.png"
+                  alt="365Soft Avalúos Bolivia"
                   className="w-full max-w-md h-auto object-contain"
                   style={{
                     filter: `

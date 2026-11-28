@@ -18,7 +18,7 @@ import "leaflet.markercluster/dist/MarkerCluster.Default.css"
 import { type Property } from "./mock-data"
 import { PropertyDetailModal } from "./property-detail-modal"
 import { listInmueblesPublicAction } from "@/modules/inmuebles/actions"
-import type { InmuebleDTO } from "@/modules/inmuebles/types/inmueble.types"
+import type { InmueblePublicoDTO } from "@/modules/inmuebles/types/inmueble.types"
 import { SearchBar, type NominatimResult } from "./search-bar"
 import { SidebarLeftFilters, type FilterState } from "./sidebar-left-filters"
 import { SidebarRightRadar } from "./sidebar-right-radar"
@@ -178,6 +178,52 @@ const createUserDotIcon = () => {
     iconSize: L.point(22, 22),
     iconAnchor: L.point(11, 11),
   })
+}
+
+// ============================================================================
+// TOOLTIPS DE HOVER (tabla.md): pista de cluster + micro-card de marcador
+// ============================================================================
+
+/** Escapa HTML de datos de usuario (nombres/direcciones en micro-cards) */
+function escapeHtml(s: string): string {
+  return s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+}
+
+/** Tooltip-pista flotante para clusters ("Grupo de X ubicaciones") */
+const tooltipCluster = L.tooltip({
+  direction: "top",
+  offset: L.point(0, -26),
+  className: "gp-hint-tooltip",
+  opacity: 1,
+  permanent: false,
+  sticky: false,
+})
+
+/** Tooltip-micro-card flotante para marcadores individuales */
+const tooltipMarker = L.tooltip({
+  direction: "top",
+  offset: L.point(0, -48),
+  className: "gp-micro-card",
+  opacity: 1,
+  permanent: false,
+  sticky: false,
+})
+
+/** Micro-card HTML de un marcador (tabla.md: foto si aplica, título, tipo, precio) */
+function microCardHtml(p: Property): string {
+  const label = MARKER_STYLES[p.type]?.label ?? "Propiedad"
+  const foto = p.image
+    ? `<img src="${escapeHtml(p.image)}" alt="" onerror="this.style.display='none'"/>`
+    : ""
+  return `<div class="micro-card">${foto}<div class="mc-body">
+    <strong>${escapeHtml(p.title)}</strong>
+    <span class="mc-tipo">${label} · ${escapeHtml(p.address)}</span>
+    <span class="mc-precio">US$ ${p.price.toLocaleString("es-BO")}</span>
+  </div></div>`
 }
 
 // ============================================================================
@@ -577,7 +623,8 @@ function MapContent({
   userLocation,
   properties,
   setSelectedProperty,
-  onOpenDetail
+  onOpenDetail,
+  centrarEn
 }: {
   viewMode: ViewMode
   mapType: MapType
@@ -596,15 +643,61 @@ function MapContent({
   properties: Property[]
   setSelectedProperty: (property: Property | null) => void
   onOpenDetail: (property: Property) => void
+  /** Cambio de "centrar en punto" (click en equipamiento del radar) */
+  centrarEn: { lat: number; lng: number; ts: number } | null
 }) {
   const map = useMap()
-  const mapRef = useRef<L.Map | null>(null)
+  const clusterRef = useRef<L.MarkerClusterGroup | null>(null)
 
+  // Click en equipamiento del radar → centrar/hacer zoom en el punto
   useEffect(() => {
-    if (map) {
-      mapRef.current = map
+    if (!centrarEn) return
+    map.flyTo([centrarEn.lat, centrarEn.lng], Math.max(map.getZoom(), 16), { duration: 0.8 })
+  }, [centrarEn?.ts, map, centrarEn])
+
+  // === Comportamiento de clusters por nivel de zoom (tabla.md) ===
+  // Zoom bajo (<=7): fitBounds exacto del grupo · Zoom medio (8-14): +2 niveles
+  // Zoom alto (>=15): spiderfy (marcadores en la misma coordenada)
+  useEffect(() => {
+    const group = clusterRef.current
+    if (!group) return
+
+    const onClusterClick = (e: L.LeafletEvent) => {
+      const c = (e as unknown as { layer: L.MarkerCluster }).layer
+      const zoom = map.getZoom()
+      if (zoom <= 7) {
+        c.zoomToBounds()
+      } else if (zoom <= 14) {
+        map.flyTo(c.getLatLng(), Math.min(zoom + 2, 17), { duration: 0.6 })
+      } else {
+        c.spiderfy()
+      }
+    }
+    const onClusterOver = (e: L.LeafletEvent) => {
+      const c = (e as unknown as { layer: L.MarkerCluster }).layer
+      tooltipCluster
+        .setContent(`Grupo de ${c.getChildCount()} ubicaciones — haz clic para ampliar`)
+        .setLatLng(c.getLatLng())
+        .addTo(map)
+    }
+    const onClusterOut = () => tooltipCluster.remove()
+
+    group.on("clusterclick", onClusterClick)
+    group.on("clustermouseover", onClusterOver)
+    group.on("clustermouseout", onClusterOut)
+    return () => {
+      group.off("clusterclick", onClusterClick)
+      group.off("clustermouseover", onClusterOver)
+      group.off("clustermouseout", onClusterOut)
     }
   }, [map])
+
+  /** Abre la micro-card flotante sobre un marcador individual */
+  const abrirMicroCard = (p: Property, e: L.LeafletEvent) => {
+    const m = e.target as L.Marker
+    tooltipMarker.setContent(microCardHtml(p)).setLatLng(m.getLatLng()).addTo(map)
+  }
+  const cerrarMicroCard = () => tooltipMarker.remove()
 
   return (
     <>
@@ -648,7 +741,7 @@ function MapContent({
       {viewMode === "mobile" && (
         <MobileHeader
           onLocationFound={onLocationFound}
-          map={mapRef.current}
+          map={map}
           propertyCount={propertyCount}
         />
       )}
@@ -668,9 +761,10 @@ function MapContent({
 
       {/* Marcadores Agrupados con Clustering */}
       <MarkerClusterGroup
+        ref={clusterRef as never}
         iconCreateFunction={createClusterIcon}
-        showCoverageOnHover={false}
-        zoomToBoundsOnClick={true}
+        showCoverageOnHover={true}
+        zoomToBoundsOnClick={false}
         spiderfyDistanceMultiplier={1.5}
         maxClusterRadius={viewMode === "mobile" ? 60 : 80}
         spiderfyOnMaxZoom={true}
@@ -684,6 +778,8 @@ function MapContent({
               click: () => {
                 setSelectedProperty(property)
               },
+              mouseover: (e) => abrirMicroCard(property, e),
+              mouseout: cerrarMicroCard,
             }}
           >
             <Popup
@@ -704,8 +800,8 @@ function MapContent({
 // COMPONENTE PRINCIPAL DEL MAPA
 // ============================================================================
 
-/** Mapea un InmuebleDTO (real) a la forma Property que usa el mapa */
-function mapInmuebleToProperty(i: InmuebleDTO): Property {
+/** Mapea un InmueblePublicoDTO (proyección del endpoint público) a la forma Property que usa el mapa */
+function mapInmuebleToProperty(i: InmueblePublicoDTO): Property {
   const tipoPorCategoria: Record<string, Property['type']> = {
     CASA: 'house',
     QUINTA: 'house',
@@ -746,6 +842,11 @@ export function InteractiveMap() {
 
   // Datos reales (inmuebles geolocalizados)
   const [allProperties, setAllProperties] = useState<Property[]>([])
+  const [filteredProperties, setFilteredProperties] = useState<Property[]>([])
+  const [filters, setFilters] = useState<FilterState>({
+    categoria: '',
+    operacion: '',
+  })
 
   // Estado de carga progresiva (barra de progreso)
   const [isLoading, setIsLoading] = useState(true)
@@ -786,7 +887,7 @@ export function InteractiveMap() {
 
     async function loadAll() {
       let page = 1
-      const acumulados: InmuebleDTO[] = []
+      const acumulados: InmueblePublicoDTO[] = []
 
       while (true) {
         try {
@@ -842,21 +943,18 @@ export function InteractiveMap() {
   const [isRadarModeActive, setIsRadarModeActive] = useState(false)
   const [isRadarConfiguring, setIsRadarConfiguring] = useState(false) // Nuevo: radar visible, configurando tamaño
   const [radarCenter, setRadarCenter] = useState<[number, number] | null>(null)
+  /** Ordena al mapa interno centrarse en un punto (click en equipamiento) */
+  const [centrarEn, setCentrarEn] = useState<{ lat: number; lng: number; ts: number } | null>(null)
   const [radarRadius, setRadarRadius] = useState(100) // metros - cambiado a 100m como inicial
   const [radarResults, setRadarResults] = useState<Property[]>([])
 
   // Filters State
   const [isLeftSidebarOpen, setIsLeftSidebarOpen] = useState(false)
   const [isRightSidebarOpen, setIsRightSidebarOpen] = useState(false)
-  const [filters, setFilters] = useState<FilterState>({
-    categoria: '',
-    operacion: '',
-  })
 
   // Property selection
   const [selectedProperty, setSelectedProperty] = useState<Property | null>(null)
   const [detailProperty, setDetailProperty] = useState<Property | null>(null)
-  const [filteredProperties, setFilteredProperties] = useState<Property[]>([])
 
   // Mi ubicación (punto azul)
   const [userLocation, setUserLocation] = useState<UserLocation | null>(null)
@@ -1031,6 +1129,7 @@ export function InteractiveMap() {
         style={{ background: '#0f172a' }}
       >
         <MapContent
+          centrarEn={centrarEn}
           viewMode={viewMode}
           mapType={mapType}
           onToggleMapType={handleToggleMapType}
@@ -1105,6 +1204,9 @@ export function InteractiveMap() {
         isOpen={isRightSidebarOpen}
         onClose={handleRightSidebarClose}
         results={radarResults}
+        radarCentro={radarCenter ? { lat: radarCenter[0], lng: radarCenter[1] } : null}
+        radioMetros={radarRadius}
+        onCentrarPunto={(lat, lng) => setCentrarEn({ lat, lng, ts: Date.now() })}
         onReconfigureRadar={() => {
           // El RadarSizeControl solo se muestra con el sidebar cerrado:
           // cerrarlo aquí era el paso que faltaba para que aparezca el slider
@@ -1221,6 +1323,73 @@ export function InteractiveMap() {
         /* Animación del borde-3 */
         .border-3 {
           border-width: 3px;
+        }
+
+        /* === Hover de marcador individual (tabla.md: escala 1.2x + sombra) === */
+        .custom-marker-icon svg {
+          transition: transform 0.18s ease;
+          transform-origin: 50% 100%;
+        }
+        .custom-marker-icon:hover svg {
+          transform: scale(1.2);
+          filter: drop-shadow(0 6px 7px rgba(0, 0, 0, 0.45));
+        }
+
+        /* Tooltip-pista del cluster */
+        .gp-hint-tooltip {
+          background: #0f1e47 !important;
+          color: #ffffff !important;
+          border: 1px solid #FAB90E !important;
+          border-radius: 8px;
+          font: 600 12px/1.35 Arial, sans-serif;
+          padding: 6px 10px;
+          box-shadow: 0 6px 16px rgba(0, 0, 0, 0.35);
+        }
+        .gp-hint-tooltip::before {
+          display: none !important;
+        }
+
+        /* Micro-card del marcador individual (sin caja de Leaflet, solo la card) */
+        .gp-micro-card {
+          background: transparent !important;
+          border: none !important;
+          box-shadow: none !important;
+          padding: 0 !important;
+        }
+        .gp-micro-card::before {
+          display: none !important;
+        }
+        .micro-card {
+          display: flex;
+          gap: 10px;
+          align-items: center;
+          background: #0f1e47;
+          border: 1px solid rgba(250, 185, 14, 0.55);
+          border-radius: 10px;
+          padding: 8px 10px;
+          box-shadow: 0 8px 22px rgba(0, 0, 0, 0.4);
+          min-width: 200px;
+        }
+        .micro-card img {
+          width: 56px;
+          height: 44px;
+          object-fit: cover;
+          border-radius: 6px;
+        }
+        .micro-card .mc-body {
+          display: flex;
+          flex-direction: column;
+          gap: 2px;
+          color: #ffffff;
+          font: 600 12px/1.25 Arial, sans-serif;
+        }
+        .micro-card .mc-tipo {
+          color: #9fb0d0;
+          font: 500 11px/1 Arial, sans-serif;
+        }
+        .micro-card .mc-precio {
+          color: #FAB90E;
+          font: 800 13px/1 Arial, sans-serif;
         }
       `}</style>
     </div>

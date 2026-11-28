@@ -26,15 +26,15 @@ export interface ArchivoScraper {
 export interface CarpetaScraper {
   /** Nombre de la carpeta */
   nombre: string
-  /** Fuente detectada desde el prefijo del nombre (C21- / REM-) */
-  fuente: "C21" | "REMAX" | "OTRO"
+  /** Fuente detectada desde el prefijo del nombre (C21- / REM- / ALF-) */
+  fuente: "C21" | "REMAX" | "ALFA" | "OTRO"
   /** JSONs dentro de la carpeta */
   archivos: ArchivoScraper[]
 }
 
-/** Carpeta madre por fuente (scraper-output/C21, scraper-output/REMAX) */
+/** Carpeta madre por fuente (scraper-output/C21, scraper-output/REMAX, scraper-output/ALFA) */
 export interface GrupoScraper {
-  fuente: "C21" | "REMAX" | "OTRO"
+  fuente: "C21" | "REMAX" | "ALFA" | "OTRO"
   /** Carpetas de resultados dentro de la carpeta madre (más recientes primero) */
   carpetas: CarpetaScraper[]
 }
@@ -50,11 +50,21 @@ export interface JsonScraperLeido {
 }
 
 /** Nombres de las carpetas madre en la raíz de scraper-output/ */
-const CARPETAS_MADRE: Record<"C21" | "REMAX", string> = { C21: "C21", REMAX: "REMAX" }
+const CARPETAS_MADRE: Record<"C21" | "REMAX" | "ALFA", string> = {
+  C21: "C21",
+  REMAX: "REMAX",
+  ALFA: "ALFA",
+}
 
 /** Detecta la fuente desde el prefijo del nombre de una carpeta de resultados */
 function fuenteDeNombre(nombre: string): CarpetaScraper["fuente"] {
-  return nombre.startsWith("C21-") ? "C21" : nombre.startsWith("REM-") ? "REMAX" : "OTRO"
+  return nombre.startsWith("C21-")
+    ? "C21"
+    : nombre.startsWith("REM-")
+      ? "REMAX"
+      : nombre.startsWith("ALF-")
+        ? "ALFA"
+        : "OTRO"
 }
 
 /** Lee los JSONs de una carpeta de resultados; null si no tiene ninguno */
@@ -113,9 +123,10 @@ export async function listarArchivosScraper(): Promise<GrupoScraper[]> {
     }
     if (!stat.isDirectory()) continue
 
-    if (nombre === CARPETAS_MADRE.C21 || nombre === CARPETAS_MADRE.REMAX) {
+    if (nombre === CARPETAS_MADRE.C21 || nombre === CARPETAS_MADRE.REMAX || nombre === CARPETAS_MADRE.ALFA) {
       // Carpeta madre: listar los scrapes que contiene (un nivel hacia abajo)
-      const fuente = nombre === CARPETAS_MADRE.C21 ? "C21" : "REMAX"
+      const fuente: CarpetaScraper["fuente"] =
+        nombre === CARPETAS_MADRE.C21 ? "C21" : nombre === CARPETAS_MADRE.REMAX ? "REMAX" : "ALFA"
       for (const sub of await fs.readdir(ruta)) {
         const rutaSub = path.join(ruta, sub)
         let statSub
@@ -135,7 +146,7 @@ export async function listarArchivosScraper(): Promise<GrupoScraper[]> {
     }
   }
 
-  const ordenFuente: CarpetaScraper["fuente"][] = ["C21", "REMAX", "OTRO"]
+  const ordenFuente: CarpetaScraper["fuente"][] = ["C21", "REMAX", "ALFA", "OTRO"]
   return ordenFuente
     .filter((f) => grupos.has(f))
     .map((f) => {

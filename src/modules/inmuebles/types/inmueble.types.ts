@@ -32,6 +32,33 @@ export interface InmuebleDTO {
   imagenesCount: number
 }
 
+/**
+ * Proyección pública del inmueble para el mapa SIN autenticación:
+ * solo campos del listado comercial (la descripción se incluye porque el
+ * modal del mapa la muestra; se excluyen categoryId, timestamps y
+ * metadatos internos).
+ */
+export type InmueblePublicoDTO = Pick<
+  InmuebleDTO,
+  | 'id'
+  | 'codigoInmueble'
+  | 'nombre'
+  | 'categoria'
+  | 'operacion'
+  | 'precioUsd'
+  | 'precioBob'
+  | 'superficieUtil'
+  | 'superficieConstruida'
+  | 'habitaciones'
+  | 'banos'
+  | 'cocheras'
+  | 'anoConstruccion'
+  | 'descripcion'
+  | 'direccion'
+  | 'lat'
+  | 'lng'
+>
+
 /** Input para crear inmueble */
 export interface CreateInmuebleInput {
   codigoInmueble: string

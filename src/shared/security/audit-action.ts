@@ -6,7 +6,7 @@
 "use server"
 
 import { auth } from "@/shared/auth/nextauth"
-import { ROLES_CONFIG } from "@/config/roles"
+import { tienePermisoEfectivo } from "@/shared/security/permisos-efectivos"
 import { auditService } from "./audit-service"
 
 /**
@@ -28,7 +28,10 @@ export async function listAuditLogsAction(params: {
       return { success: false as const, error: "No autenticado" }
     }
 
-    if (!ROLES_CONFIG.tienePermiso(session.user.role ?? "", "usuarios.read")) {
+    // Permiso específico del módulo de auditoría (ADMIN en la matriz RBAC);
+    // antes se guardaba con 'usuarios.read', lo que exponía el log completo
+    // a cualquier usuario con ese toggle granular
+    if (!tienePermisoEfectivo(session.user, "auditoria.read")) {
       return { success: false as const, error: "No autorizado. Solo administradores pueden ver la auditoría" }
     }
 

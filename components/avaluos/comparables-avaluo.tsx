@@ -93,7 +93,7 @@ const FACTOR_FIELDS: { key: keyof FormState; label: string }[] = [
   { key: "factorUbicacion", label: "Fub - Ubicación" },
   { key: "factorVia", label: "Fvia - Vía" },
   { key: "factorFrente", label: "Fff - Frente" },
-  { key: "factorEsquina", label: "Fi - Inclinación" },
+  { key: "factorEsquina", label: "Fi - Esquina" },
   { key: "factorMorfologico", label: "Fm - Morfología" },
   { key: "factorServicios", label: "Fs - Servicios" },
 ]

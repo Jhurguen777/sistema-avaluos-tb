@@ -65,7 +65,10 @@ export const ROLES_CONFIG = {
   } as const,
 
   /**
-   * Matriz de permisos por rol
+   * Matriz de permisos por rol — FUENTE ÚNICA de verdad.
+   * De aquí se DERIVAN también los permisos CRUD por defecto (PERMISOS_DEFAULT
+   * en modulos-permisos.ts, toggles del panel de usuarios): editar esta matriz
+   * actualiza todo el sistema. Mapeo: '.update' ↔ toggle 'edit'.
    * true: tiene permiso, false: no tiene permiso
    */
   matrizPermisos: {
@@ -85,9 +88,25 @@ export const ROLES_CONFIG = {
       'avaluos.delete': true,
       'avaluos.approve': true,
       'avaluos.reject': true,
+      'documentos.create': true,
+      'documentos.read': true,
+      'documentos.update': true,
+      'documentos.delete': true,
       'reportes.generate': true,
       'reportes.export': true,
-      'configuracion.manage': true
+      'reportes.create': true,
+      'reportes.read': true,
+      'reportes.update': true,
+      'reportes.delete': true,
+      'configuracion.manage': true,
+      'configuracion.create': true,
+      'configuracion.read': true,
+      'configuracion.update': true,
+      'configuracion.delete': true,
+      'auditoria.create': true,
+      'auditoria.read': true,
+      'auditoria.update': true,
+      'auditoria.delete': true
     },
     ARQUITECTO: {
       'usuarios.create': false,
@@ -105,9 +124,25 @@ export const ROLES_CONFIG = {
       'avaluos.delete': false,
       'avaluos.approve': false,
       'avaluos.reject': false,
+      'documentos.create': true,
+      'documentos.read': true,
+      'documentos.update': true,
+      'documentos.delete': false,
       'reportes.generate': true,
       'reportes.export': true,
-      'configuracion.manage': false
+      'reportes.create': true,
+      'reportes.read': true,
+      'reportes.update': false,
+      'reportes.delete': false,
+      'configuracion.manage': false,
+      'configuracion.create': false,
+      'configuracion.read': true,
+      'configuracion.update': false,
+      'configuracion.delete': false,
+      'auditoria.create': false,
+      'auditoria.read': false,
+      'auditoria.update': false,
+      'auditoria.delete': false
     },
     INGENIERO_CIVIL: {
       'usuarios.create': false,
@@ -125,9 +160,25 @@ export const ROLES_CONFIG = {
       'avaluos.delete': false,
       'avaluos.approve': false,
       'avaluos.reject': false,
+      'documentos.create': true,
+      'documentos.read': true,
+      'documentos.update': true,
+      'documentos.delete': false,
       'reportes.generate': true,
       'reportes.export': true,
-      'configuracion.manage': false
+      'reportes.create': true,
+      'reportes.read': true,
+      'reportes.update': false,
+      'reportes.delete': false,
+      'configuracion.manage': false,
+      'configuracion.create': false,
+      'configuracion.read': true,
+      'configuracion.update': false,
+      'configuracion.delete': false,
+      'auditoria.create': false,
+      'auditoria.read': false,
+      'auditoria.update': false,
+      'auditoria.delete': false
     },
     VALUADOR: {
       'usuarios.create': false,
@@ -145,9 +196,25 @@ export const ROLES_CONFIG = {
       'avaluos.delete': false,
       'avaluos.approve': false,
       'avaluos.reject': false,
+      'documentos.create': true,
+      'documentos.read': true,
+      'documentos.update': true,
+      'documentos.delete': false,
       'reportes.generate': true,
       'reportes.export': false,
-      'configuracion.manage': false
+      'reportes.create': false,
+      'reportes.read': true,
+      'reportes.update': false,
+      'reportes.delete': false,
+      'configuracion.manage': false,
+      'configuracion.create': false,
+      'configuracion.read': true,
+      'configuracion.update': false,
+      'configuracion.delete': false,
+      'auditoria.create': false,
+      'auditoria.read': false,
+      'auditoria.update': false,
+      'auditoria.delete': false
     }
   } as const,
 

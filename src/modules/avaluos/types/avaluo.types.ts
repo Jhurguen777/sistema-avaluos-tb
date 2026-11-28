@@ -174,18 +174,3 @@ export interface AvaluosListResponse {
     totalPages: number
   }
 }
-
-/** Comparable cercano resultado de búsqueda por radio */
-export interface ComparableCercanoDTO {
-  id: string
-  codigoInmueble: string
-  nombre: string
-  direccion: string | null
-  precioUsd: number | null
-  superficieUtil: number | null
-  superficieConstruida: number | null
-  lat: number
-  lng: number
-  distanciaMetros: number
-  precioM2: number | null
-}

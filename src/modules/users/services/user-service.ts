@@ -6,6 +6,7 @@
 import { userRepository } from "../repositories/user-repository"
 import { authService } from "@/modules/auth/services/auth-service"
 import type { CreateUserInput, UpdateUserInput } from "../repositories/user-repository"
+import { PERMISOS_DEFAULT } from "@/config/modulos-permisos"
 import type { User } from "@prisma/client"
 import { randomInt } from "crypto"
 
@@ -59,7 +60,19 @@ export const userService = {
       throw new Error("No puedes desactivar tu propio usuario")
     }
 
-    return await userRepository.update(id, data)
+    // Al cambiar de rol, los permisos individuales guardados (del rol anterior)
+    // dejarían de tener sentido: se siembran los defaults del NUEVO rol para que
+    // el admin los ajuste desde cero (un usuario degradado no conserva lecturas
+    // del rol anterior). El modal de edición ya solo envía role cuando cambia.
+    const dataFinal: UpdateUserInput = { ...data }
+    if (data.role) {
+      const actual = await userRepository.findById(id)
+      if (!actual || actual.role !== data.role) {
+        dataFinal.permisos = PERMISOS_DEFAULT[data.role] ?? PERMISOS_DEFAULT.VALUADOR
+      }
+    }
+
+    return await userRepository.update(id, dataFinal)
   },
 
   /**

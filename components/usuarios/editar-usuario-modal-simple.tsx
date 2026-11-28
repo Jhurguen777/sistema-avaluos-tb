@@ -93,8 +93,13 @@ export function EditarUsuarioModalSimple({
     try {
       const updateData: any = {
         name,
-        role,
         isActive,
+      }
+
+      // Solo incluir role si REALMENTE cambió: el servidor bloquea cambiar el
+      // propio rol, y enviar siempre el mismo rol rompía la auto-edición
+      if (initialData?.role && role !== initialData.role) {
+        updateData.role = role
       }
 
       // Solo incluir password si se proporcionó

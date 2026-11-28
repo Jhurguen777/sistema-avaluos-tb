@@ -217,7 +217,7 @@ export function CrearUsuarioModalSimple({ open, onOpenChange, onUserCreated }: C
             {/* Password */}
             <div className="space-y-2">
               <label htmlFor="password" className="text-sm font-medium">
-                Password <span className="text-red-500">*</span>
+                Password <span className="text-[10px] text-slate-400">(opcional — se genera uno temporal si se omite)</span>
               </label>
               <PasswordInput
                 id="password"

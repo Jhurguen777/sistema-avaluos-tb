@@ -6,6 +6,7 @@
  */
 
 import { prisma } from "@/shared/database/prisma"
+import type { Prisma } from "@prisma/client"
 import { headers } from "next/headers"
 
 /**
@@ -101,6 +102,43 @@ async function getUserAgent(): Promise<string> {
 }
 
 /**
+ * Serializa valores de auditoría tolerando referencias circulares / no
+ * serializables: si JSON falla, guarda un resumen mínimo en vez de PERDER el
+ * log de una acción sensible.
+ */
+function serializarSeguro(
+  valor: unknown,
+): Prisma.InputJsonValue | undefined {
+  if (valor == null) return undefined
+  try {
+    const s = JSON.stringify(valor, (_k, v) =>
+      typeof v === "bigint" ? v.toString() : v,
+    )
+    return JSON.parse(s) as Prisma.InputJsonValue
+  } catch {
+    return { nota: "Valor no serializable (referencia circular o tipo no soportado)" }
+  }
+}
+
+/** Última limpieza de logs disparada por este proceso (oportunista, cada 24h) */
+let ultimaLimpiezaLogs = 0
+const LIMPIEZA_LOGS_MS = 24 * 60 * 60 * 1000
+
+/** Limpieza oportunista de AuditLog (fire-and-forget, no bloquea ni falla el log) */
+async function limpiarLogsSiToca(): Promise<void> {
+  if (Date.now() - ultimaLimpiezaLogs < LIMPIEZA_LOGS_MS) return
+  ultimaLimpiezaLogs = Date.now()
+  try {
+    const eliminados = await auditService.deleteOldLogs(365)
+    if (eliminados > 0) {
+      console.log(`audit-service: ${eliminados} logs de auditoría antiguos eliminados`)
+    }
+  } catch (e) {
+    console.error("audit-service: limpieza de logs falló (se reintenta en 24h):", e)
+  }
+}
+
+/**
  * Servicio de auditoría
  */
 export const auditService = {
@@ -109,14 +147,17 @@ export const auditService = {
    */
   async log(input: AuditLogInput): Promise<void> {
     try {
+      // Limpieza oportunista de logs viejos (una vez cada 24h por proceso):
+      // deleteOldLogs existe pero nadie lo invocaba y la tabla crecía sin tope
+      await limpiarLogsSiToca()
       await prisma.auditLog.create({
         data: {
           userId: input.userId,
           action: input.action,
           tableName: input.tableName,
           recordId: input.recordId,
-          oldValue: input.oldValue ? JSON.parse(JSON.stringify(input.oldValue)) : null,
-          newValue: input.newValue ? JSON.parse(JSON.stringify(input.newValue)) : null,
+          oldValue: serializarSeguro(input.oldValue),
+          newValue: serializarSeguro(input.newValue),
           ipAddress: input.ipAddress || await getClientIP(),
           userAgent: input.userAgent || await getUserAgent(),
         },

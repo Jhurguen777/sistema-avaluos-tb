@@ -118,7 +118,64 @@ async function fetchOverpass(lat: number, lng: number, radio: number): Promise<E
   throw lastError ?? new Error('No se pudo consultar OpenStreetMap (Overpass)')
 }
 
+export interface EquipamientoZona {
+  tipo: string
+  tipoLabel: string
+  nombre: string
+  distancia: number
+  lat: number
+  lng: number
+}
+
 export const radarService = {
+  /**
+   * Busca equipamientos en vivo (Overpass) alrededor de un punto cualquiera.
+   * Lectura pura: NO guarda nada en la BD. Lo usa el radar del mapa
+   * interactivo para listar equipamientos cerca de donde se coloque el radar.
+   */
+  async buscarZona(lat: number, lng: number, radio: number): Promise<EquipamientoZona[]> {
+    if (!Number.isInteger(radio) || radio < 100 || radio > 5000) {
+      throw new Error('El radio de búsqueda debe estar entre 100 y 5000 metros')
+    }
+    if (lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+      throw new Error('Coordenadas inválidas')
+    }
+
+    const elementos = await fetchOverpass(lat, lng, radio)
+
+    const vistos = new Set<string>()
+    const resultado: EquipamientoZona[] = []
+    for (const el of elementos) {
+      const elLat = el.lat ?? el.center?.lat
+      const elLon = el.lon ?? el.center?.lon
+      if (elLat == null || elLon == null) continue
+
+      const amenity = el.tags?.amenity
+      const leisure = el.tags?.leisure
+      const shop = el.tags?.shop
+      let tipo: TipoEquipamiento | undefined
+      if (amenity && OSM_A_TIPO[amenity]) tipo = OSM_A_TIPO[amenity]
+      else if (leisure === 'park') tipo = 'PARQUE'
+      else if (shop && OSM_A_TIPO[shop]) tipo = OSM_A_TIPO[shop]
+      if (!tipo) continue
+
+      const nombre = el.tags?.name?.trim() || TIPO_LABEL[tipo]
+      const key = `${tipo}-${nombre}-${elLat.toFixed(5)}-${elLon.toFixed(5)}`
+      if (vistos.has(key)) continue
+      vistos.add(key)
+
+      resultado.push({
+        tipo,
+        tipoLabel: TIPO_LABEL[tipo],
+        nombre,
+        distancia: Math.round(haversineDistance(lat, lng, elLat, elLon)),
+        lat: elLat,
+        lng: elLon,
+      })
+    }
+    return resultado.sort((a, b) => a.distancia - b.distancia)
+  },
+
   /**
    * Genera (o regenera) el radar de equipamientos para un avalúo.
    * Requiere que el inmueble asociado tenga lat/lng válidos y que el avalúo
@@ -206,7 +263,10 @@ export const radarService = {
       where: { id: equipamientoId },
       select: { entorno: { select: { avaluo: { select: { estado: true } } } } },
     })
-    if (equipamiento?.entorno.avaluo.estado === 'APROBADO') {
+    if (!equipamiento) {
+      throw new Error('Equipamiento no encontrado')
+    }
+    if (equipamiento.entorno.avaluo.estado === 'APROBADO') {
       throw new Error('No se puede modificar el radar de un avalúo aprobado')
     }
     return prisma.equipamiento.delete({ where: { id: equipamientoId } })

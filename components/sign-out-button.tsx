@@ -7,24 +7,36 @@ import { cn } from "@/lib/utils"
 
 interface SignOutButtonProps {
   isCollapsed?: boolean
+  variant?: "sidebar" | "header"
 }
 
-export function SignOutButton({ isCollapsed = false }: SignOutButtonProps) {
+export function SignOutButton({ isCollapsed = false, variant = "sidebar" }: SignOutButtonProps) {
   const router = useRouter()
 
   const handleSignOut = async () => {
     try {
-      // Limpiar sesión del cliente primero
-      await fetch("/api/auth/signout", { method: "POST" })
-
-      // Redirigir al login sin errores
-      router.push("/login")
-      router.refresh()
+      // signOut de NextAuth (client) borra la cookie JWT REAL: incluye el CSRF
+      // token que /api/auth/signout exige. El fetch manual anterior respondía
+      // 400 y la sesión seguía activa tras "cerrar sesión".
+      await nextAuthSignOut({ redirectTo: "/login" })
     } catch (error) {
       console.error("Error al cerrar sesión:", error)
       // En caso de error, igual redirigir al login
       router.push("/login")
     }
+  }
+
+  if (variant === "header") {
+    return (
+      <button
+        onClick={handleSignOut}
+        title="Cerrar sesión"
+        className="flex items-center gap-2 px-3 sm:px-4 py-2 text-sm font-medium text-red-400 bg-red-600/15 hover:bg-red-600/30 rounded-lg transition-all duration-200 border border-red-500/30 hover:border-red-500/50"
+      >
+        <LogOut className="w-4 h-4" />
+        <span className="hidden sm:inline">Cerrar sesión</span>
+      </button>
+    )
   }
 
   return (
