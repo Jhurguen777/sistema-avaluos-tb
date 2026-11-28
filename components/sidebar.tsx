@@ -161,12 +161,15 @@ const allMenuItems = [
 
 export function Sidebar({ isMobileOpen = false, onCloseMobile }: SidebarProps) {
   const pathname = usePathname()
-  const { data: session } = useSession()
+  const { data: session, status } = useSession()
   const [openMenus, setOpenMenus] = useState<Set<string>>(new Set())
   // Badge "Datos" mientras hay un scraping corriendo en segundo plano
   const { ejecutando: scrapingActivo } = useScrapingActivo()
 
-  const userRole = session?.user?.role || "VALUADOR"
+  // Mientras la sesión carga, NO se infiere ningún rol (antes caía a VALUADOR
+  // y el menú aparecía recortado con un email de ejemplo): se muestra esqueleto
+  const cargandoSesion = status === "loading"
+  const userRole = session?.user?.role ?? ""
   const userPermisos = session?.user?.permisos
 
   /** Verifica si el usuario tiene acceso a un módulo (permiso read) */
@@ -250,19 +253,40 @@ export function Sidebar({ isMobileOpen = false, onCloseMobile }: SidebarProps) {
 
             {/* Nombre + Correo */}
             <div className="flex flex-col max-w-[140px]">
-              <span className="text-sm font-semibold text-white truncate">
-                {session?.user?.name || "Usuario"}
-              </span>
-              <span className="text-xs text-slate-400 truncate">
-                {session?.user?.email || "usuario@example.com"}
-              </span>
+              {cargandoSesion ? (
+                <>
+                  <div className="h-4 w-28 rounded bg-slate-800 animate-pulse" />
+                  <div className="h-3 w-36 rounded bg-slate-800 animate-pulse mt-1" />
+                </>
+              ) : (
+                <>
+                  <span className="text-sm font-semibold text-white truncate">
+                    {session?.user?.name || "Usuario"}
+                  </span>
+                  <span className="text-xs text-slate-400 truncate">
+                    {session?.user?.email || "—"}
+                  </span>
+                </>
+              )}
             </div>
           </div>
         </div>
 
         {/* Navegación principal - Premium design compartido */}
         <nav className="flex-1 overflow-y-auto py-5 px-3.5 space-y-1.5">
-          {menuItems.map((item) => {
+          {cargandoSesion ? (
+            /* Esqueleto mientras la sesión carga: evita mostrar el menú con el rol equivocado */
+            <div className="space-y-2.5">
+              {[0, 1, 2, 3, 4, 5].map((i) => (
+                <div
+                  key={i}
+                  className="h-10 rounded-lg bg-slate-800/40 animate-pulse"
+                  style={{ animationDelay: `${i * 90}ms` }}
+                />
+              ))}
+            </div>
+          ) : (
+            menuItems.map((item) => {
             const isActive = isMenuActive(item)
             const hasSubItems = item.subItems && item.subItems.length > 0
             const isMenuOpen = openMenus.has(item.id)
@@ -425,7 +449,8 @@ export function Sidebar({ isMobileOpen = false, onCloseMobile }: SidebarProps) {
                 )}
               </div>
             )
-          })}
+          })
+          )}
         </nav>
 
         {/* Footer - Empujado hacia abajo */}

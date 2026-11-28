@@ -3,6 +3,7 @@
 import { Sidebar } from "@/components/sidebar"
 import { SignOutButton } from "@/components/sign-out-button"
 import { IndicadorScraping } from "@/components/scraping-indicator"
+import { GateSesion } from "@/components/gate-sesion"
 import { Toaster } from "@/components/ui/toaster"
 import { Menu, Home, LayoutDashboard } from "lucide-react"
 import { useState } from "react"
@@ -29,6 +30,9 @@ export default function DashboardLayout({
 
   return (
     <>
+      {/* Puerta de sesión: splash con la marca hasta que la sesión resuelve.
+          Evita mostrar el panel con rol/email de ejemplo mientras carga. */}
+      <GateSesion>
       {/* Header con navegación */}
       <header className="border-b border-slate-800/50 bg-slate-950/50 backdrop-blur-xl sticky top-0 z-50">
         <div className="flex items-center justify-between h-16 px-4 sm:px-6 lg:px-8">
@@ -109,6 +113,7 @@ export default function DashboardLayout({
 
         <Toaster />
       </div>
+      </GateSesion>
 
       {/* Indicador flotante: scraping corriendo en segundo plano (visible en todos los módulos) */}
       <IndicadorScraping />
