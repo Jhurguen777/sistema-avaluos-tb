@@ -4,7 +4,8 @@
  *
  * Guards:
  *  - Lectura (obtener): solo sesión.
- *  - Escritura (generar/eliminar): permiso `avaluos.update` + el avalúo no
+ *  - Escritura (generar/eliminar): permiso `avaluos.update` + PROPIEDAD
+ *    (creador del avalúo o autoridad 'avaluos.approve'=ADMIN) + el avalúo no
  *    puede estar APROBADO (el PDF aprobado debe corresponder a la BD).
  */
 
@@ -22,7 +23,7 @@ import {
 } from '../validators/radar-validator'
 import { mensajeError } from '@/shared/utils/errores'
 
-/** Dueño del avalúo O permiso efectivo de avaluos.update (consistente con documentos) */
+/** CREADOR del avalúo o AUTORIDAD ('avaluos.approve' = ADMIN) — regla de propiedad de avalúos */
 async function puedeModificarRadar(
   user: UsuarioSesion | null | undefined,
   avaluoId: string,
@@ -33,7 +34,9 @@ async function puedeModificarRadar(
     select: { createdBy: true },
   }).catch(() => null)
   if (avaluo?.createdBy && userId && avaluo.createdBy === userId) return true
-  return tienePermisoEfectivo(user, 'avaluos.update')
+  // Antes caía a 'avaluos.update' (todos los roles): cualquiera modificaba
+  // el radar de avalúos ajenos. La autoridad del módulo es 'avaluos.approve'.
+  return tienePermisoEfectivo(user, 'avaluos.approve')
 }
 
 /** Genera el radar de equipamientos para un avalúo (consulta OSM Overpass) */

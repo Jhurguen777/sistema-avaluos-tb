@@ -43,8 +43,7 @@ const allMenuItems = [
     href: "/dashboard",
     icon: LayoutDashboard,
     description: "Vista general del sistema",
-    modulo: null, // Solo admin
-    roles: ["ADMIN"],
+    modulo: null, // Sin módulo: visible para todos; sus widgets se gatean por permiso en la página
   },
   {
     id: "inmuebles",

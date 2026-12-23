@@ -7,6 +7,7 @@
 "use server"
 
 import { auth } from '@/shared/auth/nextauth'
+import { tienePermisoEfectivo } from '@/shared/security/permisos-efectivos'
 import { prisma } from '@/shared/database/prisma'
 import { toNum } from '@/shared/database/decimal'
 
@@ -157,6 +158,20 @@ export async function obtenerDatosPdfAction(avaluoId: string): Promise<
   const session = await auth()
   if (!session?.user) {
     return { success: false, error: 'No autenticado' }
+  }
+
+  // Paridad con getAvaluoAction: el autor puede generar el PDF de su avalúo;
+  // para los ajenos se exige el permiso de lectura del módulo.
+  const existe = await prisma.avaluo.findUnique({
+    where: { id: avaluoId },
+    select: { createdBy: true },
+  })
+  if (!existe) {
+    return { success: false, error: 'Avalúo no encontrado' }
+  }
+  const esAutor = existe.createdBy === session.user.id
+  if (!esAutor && !tienePermisoEfectivo(session.user, 'avaluos.read')) {
+    return { success: false, error: 'No autorizado para ver este avalúo' }
   }
 
   const a = await prisma.avaluo.findUnique({

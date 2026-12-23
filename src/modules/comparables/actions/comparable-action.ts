@@ -1,7 +1,8 @@
 /**
  * Comparable Actions
  * Server Actions para CRUD de comparables de mercado y búsqueda de cercanos.
- * Guards: sesión + `avaluos.update` (para mutaciones).
+ * Guards: sesión + `avaluos.update` + PROPIEDAD (solo el creador del avalúo
+ * o una autoridad 'avaluos.approve'=ADMIN mutan sus comparables).
  */
 
 "use server"
@@ -11,6 +12,7 @@ import { tienePermisoEfectivo } from '@/shared/security/permisos-efectivos'
 import { auditService, AuditAction } from '@/shared/security/audit-service'
 import { comparableService } from '../services/comparable-service'
 import { avaluoService } from '@/modules/avaluos/services/avaluo-service'
+import { asegurarAutorOAutoridad } from '@/modules/avaluos/services/avaluo-permisos'
 import { comparableValidator, buscarComparablesValidator } from '../validators/comparable-validator'
 import type { TipoComparable } from '../types/comparable.types'
 import { mensajeError } from '@/shared/utils/errores'
@@ -26,6 +28,8 @@ export async function agregarComparableAction(avaluoId: string, input: unknown) 
     if (!tienePermisoEfectivo(session.user, 'avaluos.update')) {
       return { success: false as const, error: 'No autorizado para modificar este avalúo' }
     }
+
+    await asegurarAutorOAutoridad(session.user, avaluoId)
 
     const validated = comparableValidator.safeParse(input)
     if (!validated.success) {
@@ -64,6 +68,8 @@ export async function actualizarComparableAction(
       return { success: false as const, error: 'No autorizado para modificar este avalúo' }
     }
 
+    await asegurarAutorOAutoridad(session.user, avaluoId)
+
     const validated = comparableValidator.safeParse(input)
     if (!validated.success) {
       return { success: false as const, error: validated.error.issues[0].message }
@@ -99,6 +105,8 @@ export async function eliminarComparableAction(
     if (!tienePermisoEfectivo(session.user, 'avaluos.update')) {
       return { success: false as const, error: 'No autorizado para modificar este avalúo' }
     }
+
+    await asegurarAutorOAutoridad(session.user, avaluoId)
 
     await comparableService.eliminar(avaluoId, comparableId, tipo ?? 'VENTA')
     const detalle = await avaluoService.getById(avaluoId)

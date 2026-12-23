@@ -30,6 +30,11 @@ interface ComparablesMapaProps {
   /** Comparables ya seleccionados */
   seleccionados: ComparableCercanoDTO[]
   onSeleccionChange: (sels: ComparableCercanoDTO[]) => void
+  /**
+   * Máximo de comparables seleccionables (ej. 4 para VENTA según regla de negocio).
+   * Si se omite, no hay tope (operaciones exentas: ALQUILER/ANTICRÉTICO).
+   */
+  maxSeleccion?: number
 }
 
 const RADIOS = [250, 500, 1000, 2000, 5000]
@@ -53,7 +58,7 @@ const OPERACION_LABELS: Record<string, string> = {
 
 const fmtRadio = (r: number) => (r >= 1000 ? `${r / 1000} km` : `${r} m`)
 
-export function ComparablesMapa({ sujetoLat, sujetoLng, categoria, operacion, seleccionados, onSeleccionChange }: ComparablesMapaProps) {
+export function ComparablesMapa({ sujetoLat, sujetoLng, categoria, operacion, seleccionados, onSeleccionChange, maxSeleccion }: ComparablesMapaProps) {
   const [radio, setRadio] = useState(1000)
   const [buscando, setBuscando] = useState(false)
   const [resultados, setResultados] = useState<ComparableCercanoDTO[]>([])
@@ -151,9 +156,14 @@ export function ComparablesMapa({ sujetoLat, sujetoLng, categoria, operacion, se
     if (ya) {
       onSeleccionChange(seleccionados.filter((s) => s.id !== comp.id))
     } else {
+      // Tope de selección (regla de negocio: máx. 4 para VENTA)
+      if (maxSeleccion != null && seleccionados.length >= maxSeleccion) {
+        toast.info(`Podés seleccionar hasta ${maxSeleccion} comparables`)
+        return
+      }
       onSeleccionChange([...seleccionados, comp])
     }
-  }, [seleccionados, onSeleccionChange])
+  }, [seleccionados, onSeleccionChange, maxSeleccion])
 
   const seleccionIds = useMemo(() => new Set(seleccionados.map((s) => s.id)), [seleccionados])
 
@@ -269,23 +279,36 @@ export function ComparablesMapa({ sujetoLat, sujetoLng, categoria, operacion, se
                 )}
               </div>
               <p className="text-xs text-slate-400">
-                Seleccionados: <span className="text-white font-medium">{seleccionados.length}</span>
-                <span className="text-slate-500"> (mín. 4)</span>
+                Seleccionados:{" "}
+                <span
+                  className={`font-medium ${
+                    maxSeleccion != null && seleccionados.length >= maxSeleccion
+                      ? "text-emerald-300"
+                      : "text-white"
+                  }`}
+                >
+                  {seleccionados.length}
+                </span>
+                {maxSeleccion != null && <span className="text-slate-500"> / {maxSeleccion} máx.</span>}
               </p>
             </div>
 
             <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
               {resultados.map((r) => {
                 const sel = seleccionIds.has(r.id)
+                const bloqueado = !sel && maxSeleccion != null && seleccionados.length >= maxSeleccion
                 return (
                   <button
                     key={r.id}
                     type="button"
                     onClick={() => toggleSeleccion(r)}
+                    disabled={bloqueado}
                     className={`w-full text-left rounded-lg border p-3 transition-colors ${
                       sel
                         ? "bg-emerald-500/15 border-emerald-500/50"
-                        : "bg-slate-800/40 border-slate-700 hover:bg-slate-800/70"
+                        : bloqueado
+                          ? "bg-slate-800/20 border-slate-800 opacity-50 cursor-not-allowed"
+                          : "bg-slate-800/40 border-slate-700 hover:bg-slate-800/70"
                     }`}
                   >
                     <div className="flex items-start justify-between gap-3">
@@ -342,12 +365,13 @@ export function ComparablesMapa({ sujetoLat, sujetoLng, categoria, operacion, se
       {seleccionados.length > 0 && (
         <Card className="border-2 border-emerald-500/30 bg-emerald-500/5">
           <div className="p-4 sm:p-6">
-            <h4 className={`text-sm font-semibold mb-1 ${seleccionados.length >= 4 ? "text-emerald-300" : "text-amber-300"}`}>
-              Comparables seleccionados ({seleccionados.length})
+            <h4 className={`text-sm font-semibold mb-1 ${maxSeleccion != null && seleccionados.length >= maxSeleccion ? "text-emerald-300" : "text-amber-300"}`}>
+              Comparables seleccionados ({seleccionados.length}
+              {maxSeleccion != null ? `/${maxSeleccion}` : ""})
             </h4>
-            {seleccionados.length < 4 && (
-              <p className="text-xs text-amber-400 mb-3">
-                Se recomiendan mínimo 4 comparables para un promedio confiable del valor unitario.
+            {maxSeleccion != null && seleccionados.length < maxSeleccion && (
+              <p className="text-xs text-slate-400 mb-3">
+                Cuantos más comparables agregues (hasta {maxSeleccion}), más confiable será el promedio del valor unitario.
               </p>
             )}
             <div className="space-y-2">

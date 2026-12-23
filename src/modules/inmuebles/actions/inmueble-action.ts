@@ -18,12 +18,18 @@ import type { ListInmueblesInput, CreateInmuebleInput, UpdateInmuebleInput } fro
 import type { InmueblePublicoDTO } from '../types/inmueble.types'
 import { mensajeError } from '@/shared/utils/errores'
 
-/** Listar inmuebles (accesible a cualquier usuario autenticado) */
+/** Listar inmuebles (requiere permiso de lectura del módulo) */
 export async function listInmueblesAction(filters?: ListInmueblesInput) {
   try {
     const session = await auth()
     if (!session?.user) {
       return { success: false as const, error: 'No autenticado' }
+    }
+
+    // Toggle 'inmuebles.read' (o matriz del rol): sin este guard, un usuario
+    // con el módulo revocado seguía listando el catálogo completo por API.
+    if (!tienePermisoEfectivo(session.user, 'inmuebles.read')) {
+      return { success: false as const, error: 'No autorizado para ver inmuebles' }
     }
 
     const validated = listInmueblesValidator.safeParse(filters || {})
@@ -83,12 +89,16 @@ export async function listInmueblesPublicAction(page = 1, limit = 200) {
   }
 }
 
-/** Obtener inmueble por ID */
+/** Obtener inmueble por ID (requiere permiso de lectura del módulo) */
 export async function getInmuebleAction(id: string) {
   try {
     const session = await auth()
     if (!session?.user) {
       return { success: false as const, error: 'No autenticado' }
+    }
+
+    if (!tienePermisoEfectivo(session.user, 'inmuebles.read')) {
+      return { success: false as const, error: 'No autorizado para ver este inmueble' }
     }
 
     const inmueble = await inmuebleService.getById(id)

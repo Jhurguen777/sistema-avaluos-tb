@@ -14,6 +14,11 @@ import { toNum } from '@/shared/database/decimal'
 import { loadConfigAvaluo, type ConfigAvaluo } from '@/shared/config/config-loader'
 import { VIDA_UTIL_ANIOS, validarRango } from '@/config/valores-reposicion'
 import { AVALUO_CONFIG } from '@/config/avaluo'
+import {
+  MIN_COMPARABLES_VENTA,
+  MAX_COMPARABLES_VENTA,
+  JUSTIFICACION_MIN_LEN,
+} from '../validators/avaluo-validator'
 import type { Prisma } from '@prisma/client'
 import type { MetodoCalculoTerreno } from '../types/avaluo.types'
 import type {
@@ -221,6 +226,34 @@ export const avaluoService = {
   async createCompleto(input: CrearAvaluoInput, createdBy: string): Promise<string> {
     const config = await loadConfigAvaluo()
 
+    // Exigencia de comparables para VENTA (paridad con el superRefine del
+    // validator: el servicio no confía en capas previas). ALQUILER/ANTICRÉTICO
+    // exentos. 0 comparables exige justificación; >MAX se rechaza.
+    if (input.operacion === 'VENTA') {
+      const compsVenta = (input.comparables ?? []).filter((c) => c.tipo !== 'ALQUILER')
+      const justificacion = (input.justificacionSinComparables ?? '').trim()
+      if (compsVenta.length === 0 && justificacion.length < JUSTIFICACION_MIN_LEN) {
+        throw new Error(
+          `Un avalúo de VENTA requiere entre ${MIN_COMPARABLES_VENTA} y ${MAX_COMPARABLES_VENTA} comparables de mercado o la justificación de su ausencia`,
+        )
+      }
+      if (compsVenta.length > MAX_COMPARABLES_VENTA) {
+        throw new Error(
+          `Máximo ${MAX_COMPARABLES_VENTA} comparables por avalúo (recibidos: ${compsVenta.length})`,
+        )
+      }
+    }
+
+    // La justificación de ausencia de comparables se DOCUMENTA en las
+    // observaciones: queda visible en el PDF sin necesitar una columna nueva.
+    const justificacionLimpia = (input.justificacionSinComparables ?? '').trim()
+    const observacionesFinales =
+      justificacionLimpia !== ''
+        ? [input.observaciones?.trim(), `Sin comparables de mercado (justificado): ${justificacionLimpia}`]
+            .filter((x): x is string => !!x && x !== '')
+            .join(' · ')
+        : input.observaciones ?? null
+
     const ejecutar = (intento: number): Promise<string> => avaluoRepository.transaction(async (tx) => {
       const codigoAvaluo = await siguienteCodigo(tx, 'AVAL', intento - 1)
       const codigoInmueble = await siguienteCodigo(tx, 'INM', intento - 1)
@@ -274,7 +307,7 @@ export const avaluoService = {
           estado: 'BORRADOR',
           solicitante: input.solicitante ?? null,
           propietario: input.propietario ?? null,
-          observaciones: input.observaciones ?? null,
+          observaciones: observacionesFinales,
           createdBy,
         },
       })

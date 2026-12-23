@@ -1,5 +1,6 @@
 import { auth } from "@/shared/auth/nextauth"
 import { redirect } from "next/navigation"
+import { tienePermisoEfectivo } from "@/shared/security/permisos-efectivos"
 import { Card } from "@/components/ui/card"
 import { FiltrosInmuebles } from "@/components/home-filtros"
 import {
@@ -33,12 +34,18 @@ export default async function HomePage() {
 
   const userRole = session.user.role
 
+  // Paridad botón ↔ página /dashboard: mismo permiso que gatea los widgets
+  // de administración (Usuarios Activos). Sin chequeo crudo de rol: si el
+  // admin otorga 'usuarios.read' por toggle granular, el botón se actualiza.
+  const esAdminPanel = tienePermisoEfectivo(session.user, "usuarios.read")
+
   const modules = [
     {
       title: "Inmuebles",
       description: "Gestiona propiedades, visualiza en mapa y administra el catálogo",
       icon: Building2,
       href: "/dashboard/inmuebles",
+      permiso: "inmuebles.read",
       color: "from-blue-500 to-cyan-500",
       bgColor: "bg-blue-500/10",
       textColor: "text-blue-500"
@@ -48,6 +55,7 @@ export default async function HomePage() {
       description: "Crear avalúos técnicos, gestionar valuaciones y generar reportes",
       icon: FileText,
       href: "/dashboard/avaluos",
+      permiso: "avaluos.read",
       color: "from-purple-500 to-pink-500",
       bgColor: "bg-purple-500/10",
       textColor: "text-purple-500"
@@ -57,11 +65,12 @@ export default async function HomePage() {
       description: "Estadísticas, análisis y reportes de avalúos generados",
       icon: TrendingUp,
       href: "/dashboard/reportes",
+      permiso: "reportes.read",
       color: "from-green-500 to-emerald-500",
       bgColor: "bg-green-500/10",
       textColor: "text-green-500"
     }
-  ]
+  ].filter((m) => tienePermisoEfectivo(session.user, m.permiso))
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -109,15 +118,14 @@ export default async function HomePage() {
                   <span className="hidden sm:inline">Home</span>
                 </button>
               </Link>
-              {/* Panel Admin: solo ADMIN (/dashboard hace redirect para otros roles) */}
-              {userRole === "ADMIN" && (
-                <Link href="/dashboard">
-                  <button className="flex items-center gap-2 px-3 sm:px-4 py-2 text-sm font-medium text-white bg-secondary/20 hover:bg-secondary/30 rounded-lg transition-all duration-200 border border-secondary/30">
-                    <LayoutDashboard className="w-4 h-4" />
-                    <span className="hidden sm:inline">Panel Admin</span>
-                  </button>
-                </Link>
-              )}
+              {/* Panel: visible para todos los autenticados. /dashboard muestra
+                  solo los widgets/módulos que cada rol tiene permitidos. */}
+              <Link href="/dashboard">
+                <button className="flex items-center gap-2 px-3 sm:px-4 py-2 text-sm font-medium text-white bg-secondary/20 hover:bg-secondary/30 rounded-lg transition-all duration-200 border border-secondary/30">
+                  <LayoutDashboard className="w-4 h-4" />
+                  <span className="hidden sm:inline">{esAdminPanel ? "Panel Admin" : "Panel"}</span>
+                </button>
+              </Link>
               <SignOutButton variant="header" />
             </nav>
           </div>

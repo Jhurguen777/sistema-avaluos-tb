@@ -63,13 +63,17 @@ export const MODULOS_PERMISOS: ModuloPermisos[] = [
     key: "reportes",
     label: "Reportes",
     icon: "BarChart3",
-    acciones: { read: true, create: true, edit: false, delete: false },
+    // 'create' NO se ofrece: ninguna action usa 'reportes.create' (la
+    // generación de reportes es 'reportes.generate', exclusiva de la matriz).
+    acciones: { read: true, create: false, edit: false, delete: false },
   },
   {
     key: "configuracion",
     label: "Configuración",
     icon: "Settings",
-    acciones: { read: true, create: false, edit: true, delete: false },
+    // 'edit' NO se ofrece: la escritura de valores/parámetros exige
+    // 'configuracion.manage' (matriz, ADMIN) y no se delega por toggle.
+    acciones: { read: true, create: false, edit: false, delete: false },
   },
   {
     key: "auditoria",

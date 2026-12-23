@@ -7,6 +7,7 @@
  */
 
 import { useState, useCallback } from "react"
+import { useSession } from "next-auth/react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -24,8 +25,9 @@ import {
   SelectItem,
   SelectTrigger,
 } from "@/components/ui/select"
-import { Pencil, Loader2, Plus, Trash2 } from "lucide-react"
+import { Pencil, Loader2, Plus, Trash2, ShieldAlert } from "lucide-react"
 import { toast } from "@/components/ui/use-toast"
+import { tienePermisoEfectivo } from "@/shared/security/permisos-efectivos"
 import { actualizarAvaluoAction } from "@/modules/avaluos/actions"
 
 interface ConstrForm {
@@ -45,6 +47,9 @@ interface EditarAvaluoDialogProps {
     solicitante: string | null
     propietario: string | null
     observaciones: string | null
+    /** Creador del avalúo (regla de propiedad: solo él o un ADMIN editan) */
+    createdBy?: string | null
+    creadoPorNombre?: string | null
     terreno: any | null
     factores: any | null
     construcciones?: any[]
@@ -88,8 +93,15 @@ function n(v: any): string {
 }
 
 export function EditarAvaluoDialog({ avaluoId, detalle, onActualizado }: EditarAvaluoDialogProps) {
+  const { data: session } = useSession()
   const [open, setOpen] = useState(false)
   const [saving, setSaving] = useState(false)
+
+  // Regla de propiedad (paridad con el servidor): solo el CREADOR del avalúo
+  // o una AUTORIDAD ('avaluos.approve' = ADMIN) pueden editarlo. A los demás
+  // se les muestra el banner explicativo con el nombre del creador.
+  const esAutor = detalle.createdBy != null && detalle.createdBy === session?.user?.id
+  const puedeEditar = esAutor || tienePermisoEfectivo(session?.user, "avaluos.approve")
 
   const [tipo, setTipo] = useState(detalle.tipo)
   const [solicitante, setSolicitante] = useState(detalle.solicitante ?? "")
@@ -185,6 +197,13 @@ export function EditarAvaluoDialog({ avaluoId, detalle, onActualizado }: EditarA
   }
 
   const guardar = async () => {
+    if (!puedeEditar) {
+      toast.error(
+        "No autorizado",
+        `Este avalúo fue creado por ${detalle.creadoPorNombre ?? "otro usuario"}: solo su creador o un administrador pueden editarlo`,
+      )
+      return
+    }
     const sup = Number(superficieM2)
     const vu = Number(valorUnitario)
     if (!superficieM2 || sup <= 0) {
@@ -269,6 +288,20 @@ export function EditarAvaluoDialog({ avaluoId, detalle, onActualizado }: EditarA
         <DialogHeader>
           <DialogTitle className="text-white">Editar Avalúo</DialogTitle>
         </DialogHeader>
+
+        {/* Regla de propiedad: aviso para quien no es el creador ni admin */}
+        {!puedeEditar && (
+          <div className="flex items-start gap-2.5 bg-amber-500/10 border border-amber-500/30 rounded-lg p-3">
+            <ShieldAlert className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+            <p className="text-xs text-amber-200 leading-relaxed">
+              No podés editar este avalúo: no sos su creador (creado por:{" "}
+              <span className="font-semibold text-amber-300">
+                {detalle.creadoPorNombre ?? "otro usuario"}
+              </span>
+              ). Solo el creador o un administrador pueden modificarlo.
+            </p>
+          </div>
+        )}
 
         <div className="space-y-5">
           {/* Datos generales */}
@@ -488,7 +521,12 @@ export function EditarAvaluoDialog({ avaluoId, detalle, onActualizado }: EditarA
           <Button variant="outline" onClick={() => setOpen(false)} className="border-slate-700 text-white hover:bg-slate-800">
             Cancelar
           </Button>
-          <Button onClick={guardar} disabled={saving} className="bg-primary hover:bg-primary/90">
+          <Button
+            onClick={guardar}
+            disabled={saving || !puedeEditar}
+            title={puedeEditar ? undefined : "Solo el creador o un administrador pueden editar este avalúo"}
+            className="bg-primary hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed"
+          >
             {saving ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : null}
             Guardar y Recalcular
           </Button>

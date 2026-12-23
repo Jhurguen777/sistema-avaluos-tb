@@ -38,6 +38,11 @@ import {
 import { useRouter } from "next/navigation"
 import { toast } from "@/components/ui/use-toast"
 import { crearAvaluoAction } from "@/modules/avaluos/actions"
+import {
+  MIN_COMPARABLES_VENTA,
+  MAX_COMPARABLES_VENTA,
+  JUSTIFICACION_MIN_LEN,
+} from "@/modules/avaluos/validators/avaluo-validator"
 import { valorSugerido } from "@/config/valores-reposicion"
 import { HOMOLOGACION_CONFIG } from "@/config/homologacion"
 import { obtenerConfigAvaluoAction } from "@/shared/config/config-action"
@@ -249,6 +254,11 @@ export default function CrearAvaluoPage() {
     Record<string, Record<string, string>>
   >({})
 
+  // PASO 8 - Excepción sin comparables (solo VENTA): zona sin mercado → método
+  // MANUAL con justificación escrita que el servidor anexa a las observaciones.
+  const [sinComparablesJustificado, setSinComparablesJustificado] = useState(false)
+  const [justificacionSinComparables, setJustificacionSinComparables] = useState("")
+
   // Configuración de avalúos cargada de la DB (valores de reposición + descuentos reales)
   const [configAvaluo, setConfigAvaluo] = useState<ConfigAvaluo | null>(null)
 
@@ -308,6 +318,8 @@ export default function CrearAvaluoPage() {
       if (d.datosGenerales) setDatosGenerales((prev) => ({ ...prev, ...d.datosGenerales }))
       if (d.metodoCalculo) setMetodoCalculo(d.metodoCalculo)
       if (Array.isArray(d.comparablesSel)) setComparablesSel(d.comparablesSel)
+      if (typeof d.sinComparablesJustificado === "boolean") setSinComparablesJustificado(d.sinComparablesJustificado)
+      if (typeof d.justificacionSinComparables === "string") setJustificacionSinComparables(d.justificacionSinComparables)
       if (d.factoresComparables && typeof d.factoresComparables === "object") {
         // Solo entradas válidas (id → objeto de strings)
         const fc: Record<string, Record<string, string>> = {}
@@ -347,6 +359,8 @@ export default function CrearAvaluoPage() {
           metodoCalculo,
           comparablesSel,
           factoresComparables,
+          sinComparablesJustificado,
+          justificacionSinComparables,
         }),
       )
     } catch {
@@ -368,6 +382,8 @@ export default function CrearAvaluoPage() {
     metodoCalculo,
     comparablesSel,
     factoresComparables,
+    sinComparablesJustificado,
+    justificacionSinComparables,
   ])
 
   const limpiarBorrador = () => {
@@ -411,6 +427,8 @@ export default function CrearAvaluoPage() {
     setComparablesSel([])
     setFactoresComparables({})
     setMetodoCalculo("SIMPLE")
+    setSinComparablesJustificado(false)
+    setJustificacionSinComparables("")
     setDatosGenerales({ solicitante: "", propietario: "", observaciones: "" })
     limpiarBorrador()
   }
@@ -455,6 +473,26 @@ export default function CrearAvaluoPage() {
     () => comparablesSel.filter((c) => (c.precioM2 ?? 0) > 0),
     [comparablesSel],
   )
+
+  /**
+   * Regla de negocio (paridad con avaluo-validator): solo VENTA exige
+   * comparables de mercado (rango 1..MAX). ALQUILER/ANTICRÉTICO exentos.
+   */
+  const comparablesExigidos = selectedOperation === "VENTA"
+
+  /** Excepción MANUAL habilitada: checkbox activo + justificación con longitud mínima */
+  const justificacionValida =
+    sinComparablesJustificado &&
+    justificacionSinComparables.trim().length >= JUSTIFICACION_MIN_LEN
+
+  /** Seleccionar comparables limpia la excepción justificada (son caminos excluyentes) */
+  const handleComparablesChange = (sels: ComparableCercanoDTO[]) => {
+    setComparablesSel(sels)
+    if (sels.length > 0 && sinComparablesJustificado) {
+      setSinComparablesJustificado(false)
+      setJustificacionSinComparables("")
+    }
+  }
 
   const promedioSimpleComparables = useMemo(() => {
     if (comparablesValidos.length === 0) return 0
@@ -555,7 +593,14 @@ export default function CrearAvaluoPage() {
       case 5: return true
       case 6: return !tieneConstruccion || (!!construccion.categoria && !!construccion.estado && !!construccion.anoConstruccion && !!construccion.superficieM2)
       case 7: return true
-      case 8: return true // Comparables opcionales (si no hay, se usa valor manual)
+      case 8:
+        // VENTA exige entre MIN y MAX comparables, o la excepción justificada.
+        // ALQUILER/ANTICRÉTICO quedan exentos.
+        if (!comparablesExigidos) return true
+        return (
+          (comparablesSel.length >= MIN_COMPARABLES_VENTA && comparablesSel.length <= MAX_COMPARABLES_VENTA) ||
+          justificacionValida
+        )
       case 9: return true
       case 10: return true
       default: return false
@@ -586,8 +631,32 @@ export default function CrearAvaluoPage() {
       return
     }
     if (comparablesSel.length === 0 && valorManual <= 0) {
-      toast.error("Sin comparables necesitás un valor unitario manual mayor a 0 (paso 3) para valorar el terreno")
+      toast.error(
+        "Sin comparables necesitás un valor unitario manual mayor a 0 (paso 3) para valorar el terreno",
+      )
       return
+    }
+
+    // Regla de negocio (paridad con el servidor): VENTA exige comparables
+    // de mercado (rango 1..MAX) o la excepción justificada. Exentos: los demás.
+    if (comparablesExigidos) {
+      const invalido = comparablesSel.find((c) => (c.precioM2 ?? 0) <= 0)
+      if (invalido) {
+        toast.error(`El comparable "${invalido.nombre}" no tiene precio por m² válido. Quitálo o buscá otro (paso 8)`)
+        return
+      }
+      const n = comparablesSel.length
+      if (n === 0 && !justificacionValida) {
+        toast.error(
+          `Un avalúo de VENTA necesita entre ${MIN_COMPARABLES_VENTA} y ${MAX_COMPARABLES_VENTA} comparables. ` +
+            `Si la zona no tiene, activá la excepción y escribí la justificación (paso 8)`,
+        )
+        return
+      }
+      if (n > MAX_COMPARABLES_VENTA) {
+        toast.error(`Máximo ${MAX_COMPARABLES_VENTA} comparables (seleccionaste ${n}) (paso 8)`)
+        return
+      }
     }
 
     setIsSubmitting(true)
@@ -685,6 +754,12 @@ export default function CrearAvaluoPage() {
           }
         }),
         metodoCalculoTerreno: metodo,
+        // Excepción sin comparables (solo VENTA): el servidor la anexa a las
+        // observaciones del avalúo y queda documentada en el PDF.
+        justificacionSinComparables:
+          sinComparablesJustificado && justificacionSinComparables.trim() !== ""
+            ? justificacionSinComparables.trim()
+            : null,
         solicitante: datosGenerales.solicitante || null,
         propietario: datosGenerales.propietario || null,
         observaciones: datosGenerales.observaciones || null,
@@ -961,8 +1036,9 @@ export default function CrearAvaluoPage() {
 
                 <div className="bg-blue-500/10 border border-blue-500/30 rounded-lg p-3">
                   <p className="text-xs text-blue-200">
-                    El valor del m² del terreno se calculará en el paso 9 (Comparables).
-                    Si no agregás comparables, vas a poder ingresar un valor manual a continuación.
+                    {selectedOperation === "VENTA"
+                      ? "El valor del m² del terreno se calculará en el paso 8 con comparables de mercado (obligatorio entre 1 y 4 para VENTA). Si la zona no tiene comparables, podrás activar una excepción justificada y usar el valor manual."
+                      : "El valor del m² del terreno se calculará en el paso 8 (Comparables). Si no agregás comparables, se usará el valor unitario manual."}
                   </p>
                 </div>
 
@@ -1339,7 +1415,8 @@ export default function CrearAvaluoPage() {
               categoria={selectedCategory}
               operacion={selectedOperation}
               seleccionados={comparablesSel}
-              onSeleccionChange={setComparablesSel}
+              onSeleccionChange={handleComparablesChange}
+              maxSeleccion={comparablesExigidos ? MAX_COMPARABLES_VENTA : undefined}
             />
 
             {comparablesSel.length > 0 && (
@@ -1399,17 +1476,80 @@ export default function CrearAvaluoPage() {
             )}
 
             {comparablesSel.length === 0 ? (
-              <Card className="border-2 border-blue-500/30 bg-blue-500/5">
-                <div className="p-4 sm:p-6">
-                  <h4 className="text-sm font-semibold text-blue-300 mb-2">
-                    Sin comparables seleccionados
-                  </h4>
-                  <p className="text-xs text-blue-200">
-                    Se usará el valor unitario manual del paso 3 ({terreno.valorUnitarioManual || "—"} USD/m²).
-                    Agregá comparables si querés un cálculo automático basado en el mercado.
-                  </p>
-                </div>
-              </Card>
+              comparablesExigidos ? (
+                <Card className={`border-2 ${sinComparablesJustificado ? "border-amber-500/30 bg-amber-500/5" : "border-red-500/40 bg-red-500/5"}`}>
+                  <div className="p-4 sm:p-6 space-y-3">
+                    <h4 className={`text-sm font-semibold ${sinComparablesJustificado ? "text-amber-300" : "text-red-300"}`}>
+                      Comparables obligatorios para VENTA
+                    </h4>
+                    <p className="text-xs text-amber-200/90">
+                      Un avalúo de VENTA necesita entre {MIN_COMPARABLES_VENTA} y {MAX_COMPARABLES_VENTA} comparables de
+                      mercado para calcular el valor del terreno. Ampliá el radio de búsqueda arriba o, si la zona
+                      realmente no tiene comparables, activá la excepción:
+                    </p>
+
+                    <label className="flex items-start gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={sinComparablesJustificado}
+                        onChange={(e) => {
+                          setSinComparablesJustificado(e.target.checked)
+                          if (!e.target.checked) setJustificacionSinComparables("")
+                        }}
+                        className="mt-0.5 w-4 h-4 rounded border-slate-700 bg-slate-800 text-primary focus:ring-primary"
+                      />
+                      <span className="text-sm text-slate-300">
+                        No hay comparables disponibles en la zona (usar valor manual con justificación)
+                      </span>
+                    </label>
+
+                    {sinComparablesJustificado && (
+                      <div className="space-y-2">
+                        <div className="space-y-1.5">
+                          <Label className="text-xs text-slate-400">
+                            Justificación de la ausencia (mínimo {JUSTIFICACION_MIN_LEN} caracteres) *
+                          </Label>
+                          <textarea
+                            value={justificacionSinComparables}
+                            onChange={(e) => setJustificacionSinComparables(e.target.value)}
+                            rows={3}
+                            className="w-full bg-slate-800 border border-slate-700 rounded-md px-3 py-2 text-sm text-white placeholder:text-slate-500 focus:border-cyan-500 focus:outline-none"
+                            placeholder="Ej: zona rural sin propiedades similares registradas en un radio de 5 km"
+                          />
+                          <p
+                            className={`text-[10px] ${
+                              justificacionSinComparables.trim().length >= JUSTIFICACION_MIN_LEN
+                                ? "text-emerald-400"
+                                : "text-slate-500"
+                            }`}
+                          >
+                            {justificacionSinComparables.trim().length}/{JUSTIFICACION_MIN_LEN} caracteres mínimos ·
+                            se anexa a las observaciones del avalúo (visible en el PDF)
+                          </p>
+                        </div>
+                        <p className="text-xs text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded p-2">
+                          El terreno se valorará con el valor unitario manual del paso 3 (
+                          {terreno.valorUnitarioManual || "—"} USD/m²)
+                          {!(parseFloat(terreno.valorUnitarioManual) > 0) &&
+                            " — cargá el valor manual en el paso 3 o el terreno quedará en $0"}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                </Card>
+              ) : (
+                <Card className="border-2 border-blue-500/30 bg-blue-500/5">
+                  <div className="p-4 sm:p-6">
+                    <h4 className="text-sm font-semibold text-blue-300 mb-2">
+                      Sin comparables seleccionados
+                    </h4>
+                    <p className="text-xs text-blue-200">
+                      Se usará el valor unitario manual del paso 3 ({terreno.valorUnitarioManual || "—"} USD/m²).
+                      Agregá comparables si querés un cálculo automático basado en el mercado.
+                    </p>
+                  </div>
+                </Card>
+              )
             ) : (
               <Card className="border-2 border-slate-800 bg-slate-900/50">
                 <div className="p-4 sm:p-6 space-y-3">
@@ -1594,6 +1734,12 @@ export default function CrearAvaluoPage() {
                     Comparables: {comparablesSel.length} · Método: {comparablesSel.length === 0 ? "MANUAL" : metodoCalculo}
                   </p>
                   <p>Factor total: {factorTotal.toFixed(4)} · Documentos: {documentos.length}</p>
+                  {comparablesExigidos && comparablesSel.length === 0 && (
+                    <p className="text-amber-300">
+                      Avalúo de VENTA sin comparables (excepción justificada): el terreno se valora con el valor manual
+                      y la justificación queda anexada a las observaciones del PDF.
+                    </p>
+                  )}
                 </div>
               </div>
             </Card>

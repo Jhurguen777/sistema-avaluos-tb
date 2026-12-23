@@ -23,6 +23,17 @@ const METODOS_CALCULO = ['SIMPLE', 'HOMOLOGEO', 'MANUAL'] as const
 const ANO_MIN = 1800
 const ANO_MAX = new Date().getFullYear() + 1
 
+/**
+ * Regla de negocio: un avalúo de VENTA exige comparables de mercado (entre
+ * MIN y MAX). ALQUILER/ANTICRÉTICO quedan exentos. Si la zona no tiene
+ * comparables, se permite la excepción MANUAL con justificación escrita.
+ * Exportadas: el wizard del cliente usa las mismas constantes (paridad UI/servidor).
+ */
+export const MIN_COMPARABLES_VENTA = 1
+export const MAX_COMPARABLES_VENTA = 4
+/** Longitud mínima del texto que justifica la ausencia de comparables */
+export const JUSTIFICACION_MIN_LEN = 10
+
 /** Número positivo (requerido) */
 const numReq = z.union([z.number(), z.string()]).transform((v) => {
   const n = typeof v === 'number' ? v : parseFloat(v)
@@ -137,104 +148,141 @@ const factoresSujetoSchema = (defaultAUno: boolean) =>
     factorServicios: factorSujeto('SERVICIOS', defaultAUno),
   })
 
-export const crearAvaluoValidator = z.object({
-  // Paso 1 - Categoría
-  categoria: z.enum(CATEGORIAS_INMUEBLE),
+export const crearAvaluoValidator = z
+  .object({
+    // Paso 1 - Categoría
+    categoria: z.enum(CATEGORIAS_INMUEBLE),
 
-  // Paso 2 - Operación + tipo
-  operacion: z.enum(OPERACIONES),
-  tipo: z.enum(TIPOS_AVALUO).optional().default('COMERCIAL'),
+    // Paso 2 - Operación + tipo
+    operacion: z.enum(OPERACIONES),
+    tipo: z.enum(TIPOS_AVALUO).optional().default('COMERCIAL'),
 
-  // Paso 3 - Ubicación
-  direccion: txtOpt,
-  zona: txtOpt,
-  lat: latOpt,
-  lng: lngOpt,
+    // Paso 3 - Ubicación
+    direccion: txtOpt,
+    zona: txtOpt,
+    lat: latOpt,
+    lng: lngOpt,
 
-  // Paso 4 - Terreno
-  terreno: z.object({
-    superficieM2: numReq,
-    superficieUtil: numOpt,
-    superficieConstruida: numOpt,
-    valorUnitario: numReq,
-    frente: numOpt,
-    fondo: numOpt,
-    formaLote: txtOpt,
-    esEsquina: z.boolean().optional().default(false),
-    tipoVia: z.enum(TIPOS_VIA).optional().default('CALLE'),
-    morfologia: txtOpt,
-  }),
+    // Paso 4 - Terreno
+    terreno: z.object({
+      superficieM2: numReq,
+      superficieUtil: numOpt,
+      superficieConstruida: numOpt,
+      valorUnitario: numReq,
+      frente: numOpt,
+      fondo: numOpt,
+      formaLote: txtOpt,
+      esEsquina: z.boolean().optional().default(false),
+      tipoVia: z.enum(TIPOS_VIA).optional().default('CALLE'),
+      morfologia: txtOpt,
+    }),
 
-  // Paso 5 - Amenities + servicios (informativo, opcional)
-  amenities: z
-    .object({
-      habitaciones: numOptNonNeg,
-      banos: numOptNonNeg,
-      cocheras: numOptNonNeg,
-      ambientes: numOptNonNeg,
-    })
-    .optional(),
+    // Paso 5 - Amenities + servicios (informativo, opcional)
+    amenities: z
+      .object({
+        habitaciones: numOptNonNeg,
+        banos: numOptNonNeg,
+        cocheras: numOptNonNeg,
+        ambientes: numOptNonNeg,
+      })
+      .optional(),
 
-  servicios: z
-    .object({
-      luz: z.boolean().optional().default(false),
-      agua: z.boolean().optional().default(false),
-      alcantarillado: z.boolean().optional().default(false),
-      gas: z.boolean().optional().default(false),
-      otros: txtOpt,
-    })
-    .optional(),
+    servicios: z
+      .object({
+        luz: z.boolean().optional().default(false),
+        agua: z.boolean().optional().default(false),
+        alcantarillado: z.boolean().optional().default(false),
+        gas: z.boolean().optional().default(false),
+        otros: txtOpt,
+      })
+      .optional(),
 
-  // Paso 7 - Construcciones (ahora OPCIONAL: permite avalúos de terreno puro)
-  construcciones: z
-    .array(
-      z.object({
-        categoria: z.enum(CATEGORIAS_CONSTR),
-        estado: z.enum(ESTADOS_CONSERV),
-        anoConstruccion: anoReq,
-        superficieM2: numReq,
-        valorUnitarioOverride: numOpt,
-        tipo: z.string().optional().default('Principal'),
-        descripcion: txtOpt,
-      }),
-    )
-    .optional()
+    // Paso 7 - Construcciones (ahora OPCIONAL: permite avalúos de terreno puro)
+    construcciones: z
+      .array(
+        z.object({
+          categoria: z.enum(CATEGORIAS_CONSTR),
+          estado: z.enum(ESTADOS_CONSERV),
+          anoConstruccion: anoReq,
+          superficieM2: numReq,
+          valorUnitarioOverride: numOpt,
+          tipo: z.string().optional().default('Principal'),
+          descripcion: txtOpt,
+        }),
+      )
+      .optional()
 
-    .default([]),
+      .default([]),
 
-  // Paso 8 - Factores del sujeto (rango por factor; default 1.0 si se omiten)
-  factores: factoresSujetoSchema(true).optional(),
+    // Paso 8 - Factores del sujeto (rango por factor; default 1.0 si se omiten)
+    factores: factoresSujetoSchema(true).optional(),
 
-  // Paso 9 - Comparables
-  comparables: z
-    .array(
-      z.object({
-        direccion: z.string().min(1, 'La dirección del comparable es obligatoria'),
-        precioOferta: numReq,
-        precioM2: numReq,
-        superficie: numReq,
-        anoConstruccion: numOpt,
-        tipo: z.enum(['VENTA', 'ALQUILER']).optional().default('VENTA'),
-        lat: latOpt,
-        lng: lngOpt,
-        distancia: numOpt,
-        factorUbicacion: factorComparable('UBICACION'),
-        factorVia: factorComparable('VIA'),
-        factorFrente: factorComparable('FRENTE'),
-        factorEsquina: factorComparable('ESQUINA'),
-        factorMorfologico: factorComparable('MORFOLOGICO'),
-        factorServicios: factorComparable('SERVICIOS'),
-      }),
-    )
-    .optional(),
+    // Paso 9 - Comparables
+    comparables: z
+      .array(
+        z.object({
+          direccion: z.string().min(1, 'La dirección del comparable es obligatoria'),
+          precioOferta: numReq,
+          precioM2: numReq,
+          superficie: numReq,
+          anoConstruccion: numOpt,
+          tipo: z.enum(['VENTA', 'ALQUILER']).optional().default('VENTA'),
+          lat: latOpt,
+          lng: lngOpt,
+          distancia: numOpt,
+          factorUbicacion: factorComparable('UBICACION'),
+          factorVia: factorComparable('VIA'),
+          factorFrente: factorComparable('FRENTE'),
+          factorEsquina: factorComparable('ESQUINA'),
+          factorMorfologico: factorComparable('MORFOLOGICO'),
+          factorServicios: factorComparable('SERVICIOS'),
+        }),
+      )
+      .optional(),
 
-  metodoCalculoTerreno: z.enum(METODOS_CALCULO).optional().default('SIMPLE'),
+    metodoCalculoTerreno: z.enum(METODOS_CALCULO).optional().default('SIMPLE'),
 
-  // Datos generales
-  solicitante: txtOpt,
-  propietario: txtOpt,
-  observaciones: txtOpt,
-})
+    /**
+     * Justificación escrita de la ausencia de comparables (solo VENTA con 0
+     * comparables). El servicio la anexa a las observaciones del avalúo y
+     * queda registrada en el PDF.
+     */
+    justificacionSinComparables: txtOpt,
+
+    // Datos generales
+    solicitante: txtOpt,
+    propietario: txtOpt,
+    observaciones: txtOpt,
+  })
+  .superRefine((val, ctx) => {
+    // Exigencia de comparables para VENTA (ALQUILER/ANTICRÉTICO exentos).
+    // Reglas: 0 comparables → exige justificación; 1..MAX → OK; >MAX → rechazo.
+    // Solo cuentan los comparables de tipo VENTA (los de ALQUILER no valoran terreno).
+    if (val.operacion !== 'VENTA') return
+
+    const compsVenta = (val.comparables ?? []).filter((c) => c.tipo !== 'ALQUILER')
+    const justificacion = (val.justificacionSinComparables ?? '').trim()
+    const hayJustificacion = justificacion.length >= JUSTIFICACION_MIN_LEN
+
+    if (compsVenta.length === 0) {
+      if (!hayJustificacion) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['comparables'],
+          message: `Un avalúo de VENTA requiere entre ${MIN_COMPARABLES_VENTA} y ${MAX_COMPARABLES_VENTA} comparables de mercado. Si la zona no tiene, enviá la justificación de su ausencia`,
+        })
+      }
+      return
+    }
+
+    if (compsVenta.length > MAX_COMPARABLES_VENTA) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['comparables'],
+        message: `Máximo ${MAX_COMPARABLES_VENTA} comparables por avalúo (recibidos: ${compsVenta.length})`,
+      })
+    }
+  })
 
 export const listAvaluosValidator = z.object({
   page: z.number().int().positive().optional().default(1),

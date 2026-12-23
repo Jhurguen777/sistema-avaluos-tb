@@ -1,7 +1,9 @@
 /**
  * Reporte Actions
  * Server Actions del panel de reportes.
- * Guards: sesión + `reportes.generate` (ver matriz RBAC: los 4 roles).
+ * Guards: sesión + `reportes.read` (toggleable en el panel de usuarios;
+ * antes se exigía 'reportes.generate', no toggleable, y el toggle "Ver"
+ * del módulo solo escondía el enlace sin cortar los datos).
  */
 
 "use server"
@@ -20,7 +22,7 @@ export async function obtenerResumenReportesAction() {
       return { success: false as const, error: 'No autenticado' }
     }
 
-    if (!tienePermisoEfectivo(session.user, 'reportes.generate')) {
+    if (!tienePermisoEfectivo(session.user, 'reportes.read')) {
       return { success: false as const, error: 'No autorizado para ver reportes' }
     }
 
@@ -40,7 +42,7 @@ export async function listarReporteDetalleAction(filters?: ListarReporteInput) {
       return { success: false as const, error: 'No autenticado' }
     }
 
-    if (!tienePermisoEfectivo(session.user, 'reportes.generate')) {
+    if (!tienePermisoEfectivo(session.user, 'reportes.read')) {
       return { success: false as const, error: 'No autorizado para ver reportes' }
     }
 

@@ -9,6 +9,7 @@ import { auth } from '@/shared/auth/nextauth'
 import { tienePermisoEfectivo } from '@/shared/security/permisos-efectivos'
 import { auditService, AuditAction } from '@/shared/security/audit-service'
 import { avaluoService } from '../services/avaluo-service'
+import { asegurarAutorOAutoridad } from '../services/avaluo-permisos'
 import {
   crearAvaluoValidator,
   listAvaluosValidator,
@@ -56,6 +57,13 @@ export async function listAvaluosAction(filters?: ListAvaluosInput) {
       return { success: false as const, error: 'No autenticado' }
     }
 
+    // El toggle 'avaluos.read' (o la matriz del rol) decide en exclusiva:
+    // sin este guard, un usuario con el módulo revocado seguía listando
+    // TODOS los avalúos del sistema por API aunque el menú se ocultara.
+    if (!tienePermisoEfectivo(session.user, 'avaluos.read')) {
+      return { success: false as const, error: 'No autorizado para ver avalúos' }
+    }
+
     const validated = listAvaluosValidator.safeParse(filters || {})
     if (!validated.success) {
       return { success: false as const, error: validated.error.issues[0].message }
@@ -75,6 +83,10 @@ export async function misAvaluosAction(filters?: Omit<ListAvaluosInput, 'created
     const session = await auth()
     if (!session?.user) {
       return { success: false as const, error: 'No autenticado' }
+    }
+
+    if (!tienePermisoEfectivo(session.user, 'avaluos.read')) {
+      return { success: false as const, error: 'No autorizado para ver avalúos' }
     }
 
     const validated = listAvaluosValidator.safeParse({ ...(filters || {}), createdBy: session.user.id })
@@ -98,7 +110,13 @@ export async function getAvaluoAction(id: string) {
       return { success: false as const, error: 'No autenticado' }
     }
 
+    // El autor siempre puede ver su propio avalúo; para los ajenos se exige
+    // el permiso de lectura del módulo (toggle granular o matriz RBAC).
     const detalle = await avaluoService.getById(id)
+    const esAutor = detalle?.createdBy === session.user.id
+    if (!esAutor && !tienePermisoEfectivo(session.user, 'avaluos.read')) {
+      return { success: false as const, error: 'No autorizado para ver este avalúo' }
+    }
     return { success: true as const, data: detalle }
   } catch (error) {
     console.error('Error obteniendo avalúo:', error)
@@ -131,19 +149,11 @@ export async function cambiarEstadoAvaluoAction(id: string, input: CambiarEstado
       }
     }
 
-    // Transiciones intermedias (EN_REVISION, BORRADOR): dueño del avalúo o permiso avaluos.update.
-    // Sin este guard, cualquier usuario autenticado movería avalúos ajenos (y desbloquearía su edición).
+    // Transiciones intermedias (EN_REVISION, BORRADOR): solo el CREADOR del
+    // avalúo o una AUTORIDAD ('avaluos.approve' = ADMIN). Antes bastaba el
+    // permiso avaluos.update: cualquier rol enviaba a revisión avalúos ajenos.
     if (destino === 'EN_REVISION' || destino === 'BORRADOR') {
-      const puedeEditar = tienePermisoEfectivo(session.user, 'avaluos.update')
-      if (!puedeEditar) {
-        const detalle = await avaluoService.getById(id)
-        if (!detalle || detalle.createdBy !== session.user.id) {
-          return {
-            success: false as const,
-            error: 'No autorizado para cambiar el estado de este avalúo',
-          }
-        }
-      }
+      await asegurarAutorOAutoridad(session.user, id)
     }
 
     const actualizado = await avaluoService.cambiarEstado(id, validated.data, session.user.id!)
@@ -172,6 +182,11 @@ export async function actualizarAvaluoAction(id: string, input: unknown) {
     if (!tienePermisoEfectivo(session.user, 'avaluos.update')) {
       return { success: false as const, error: 'No autorizado para actualizar avalúos' }
     }
+
+    // Regla de propiedad: solo el CREADOR (o una autoridad ADMIN) edita el
+    // avalúo. Sin este guard, cualquier rol con avaluos.update editaba
+    // avalúos ajenos. El error incluye el nombre del creador.
+    await asegurarAutorOAutoridad(session.user, id)
 
     const validated = actualizarAvaluoValidator.safeParse(input)
     if (!validated.success) {

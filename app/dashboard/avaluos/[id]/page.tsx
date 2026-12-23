@@ -117,10 +117,11 @@ export default function AvaluoDetallePage() {
   const equipamientosVisibles =
     (radarEntorno?.equipamientos ?? []).filter((e) => !excluidosEquipamientos.has(e.id))
 
-  // Transiciones intermedias (revisión/borrador): dueño del avalúo o permiso
-  // efectivo de avaluos.update — espejo del guard del servidor (avaluo-action)
-  const puedeModificarEstado =
-    detalle?.createdBy === session?.user?.id || tienePermisoEfectivo(session?.user, "avaluos.update")
+  // Transiciones intermedias (revisión/borrador): solo el CREADOR del avalúo
+  // o una AUTORIDAD ('avaluos.approve' = ADMIN) — espejo del guard del servidor
+  // (avaluo-action.ts, asegurarAutorOAutoridad). Antes bastaba avaluos.update.
+  const esAutor = detalle?.createdBy === session?.user?.id
+  const puedeModificarEstado = esAutor || puedeAprobar
 
   /** Carga el radar desde la BD */
   const cargarRadar = async () => {
@@ -271,7 +272,12 @@ export default function AvaluoDetallePage() {
     if (fresh.success && fresh.data) setDetalle(fresh.data as AvaluoDetalleDTO)
   }
 
-  const editable = detalle?.estado !== "APROBADO"
+  // Regla de propiedad: solo el CREADOR (o una autoridad ADMIN) modifica el
+  // avalúo y sus secciones editables (comparables, radar, documentos). Los
+  // demás roles pueden VER el detalle; el diálogo de edición les muestra un
+  // aviso con el nombre del creador y Guardar deshabilitado.
+  const editable =
+    detalle?.estado !== "APROBADO" && (esAutor || puedeAprobar)
 
   const eliminarAvaluo = async () => {
     if (!detalle) return

@@ -21,36 +21,38 @@ export default async function DashboardPage() {
     redirect("/login")
   }
 
-  // Estadísticas globales (usuarios activos, valor total de TODOS los avalúos,
-  // actividad de auditoría): solo quien tiene 'usuarios.read' efectivo (solo
-  // ADMIN en la matriz RBAC) — misma convención de guards que el resto del
-  // sistema. Sin este gate, cualquier autenticado accedía por URL.
-  if (!tienePermisoEfectivo(session.user, "usuarios.read")) {
-    redirect("/home")
-  }
+  // Landing del panel para TODOS los roles autenticados: cada widget se gatea
+  // con su permiso de módulo (misma resolución tienePermisoEfectivo que el
+  // resto del sistema). Antes la página entera exigía 'usuarios.read' y
+  // expulsaba a /home a los no-admin aunque sí usan el área /dashboard/*.
+  const puedeVerInmuebles = tienePermisoEfectivo(session.user, "inmuebles.read")
+  const puedeVerAvaluos = tienePermisoEfectivo(session.user, "avaluos.read")
+  const puedeVerUsuarios = tienePermisoEfectivo(session.user, "usuarios.read")
 
-  // Estadísticas reales desde la BD
+  // Estadísticas globales desde la BD (se consultan igual; la UI decide qué mostrar)
   const [totalInmuebles, avaluosActivos, valorTotalAgg, usuariosActivos, avaluosRecientes] =
     await Promise.all([
       prisma.product.count(),
       prisma.avaluo.count({ where: { estado: { in: ["BORRADOR", "EN_REVISION"] } } }),
       prisma.resultadoAvaluo.aggregate({ _sum: { valorComercial: true } }),
       prisma.user.count({ where: { isActive: true } }),
-      prisma.avaluo.findMany({
-        take: 5,
-        orderBy: { createdAt: "desc" },
-        include: {
-          product: { select: { nombre: true, codigoInmueble: true } },
-          resultados: { select: { valorComercial: true } },
-        },
-      }),
+      puedeVerAvaluos
+        ? prisma.avaluo.findMany({
+            take: 5,
+            orderBy: { createdAt: "desc" },
+            include: {
+              product: { select: { nombre: true, codigoInmueble: true } },
+              resultados: { select: { valorComercial: true } },
+            },
+          })
+        : Promise.resolve([]),
     ])
 
   const valorTotal = toNum(valorTotalAgg._sum.valorComercial) ?? 0
 
   // Actividad reciente (audit logs): permiso específico del módulo de auditoría
   // ('auditoria.read' = solo ADMIN en la matriz, otorgable por toggle granular),
-  // misma convención que el gate de la página
+  // misma convención que el resto de los widgets
   const puedeVerActividad = tienePermisoEfectivo(session.user, "auditoria.read")
   let actividadReciente: Awaited<ReturnType<typeof auditService.getLogs>>["logs"] = []
   if (puedeVerActividad) {
@@ -62,6 +64,7 @@ export default async function DashboardPage() {
     {
       title: "Total Inmuebles",
       value: totalInmuebles.toLocaleString("es-BO"),
+      visible: puedeVerInmuebles,
       icon: Building2,
       color: "from-blue-500 to-cyan-500",
       bgColor: "bg-blue-500/10",
@@ -70,6 +73,7 @@ export default async function DashboardPage() {
     {
       title: "Avalúos Activos",
       value: avaluosActivos.toLocaleString("es-BO"),
+      visible: puedeVerAvaluos,
       icon: FileText,
       color: "from-purple-500 to-pink-500",
       bgColor: "bg-purple-500/10",
@@ -78,6 +82,7 @@ export default async function DashboardPage() {
     {
       title: "Valor Total Avalúos",
       value: `$${valorTotal.toLocaleString("es-BO", { maximumFractionDigits: 0 })}`,
+      visible: puedeVerAvaluos,
       icon: DollarSign,
       color: "from-green-500 to-emerald-500",
       bgColor: "bg-green-500/10",
@@ -86,6 +91,7 @@ export default async function DashboardPage() {
     {
       title: "Usuarios Activos",
       value: usuariosActivos.toLocaleString("es-BO"),
+      visible: puedeVerUsuarios,
       icon: Users,
       color: "from-orange-500 to-amber-500",
       bgColor: "bg-orange-500/10",
@@ -118,7 +124,7 @@ export default async function DashboardPage() {
       <div className="grid grid-cols-1 lg:grid-cols-[320px_1fr] gap-6 lg:gap-8 items-start">
         {/* Columna izquierda: Stats verticales compactos */}
         <div className="space-y-3 sm:space-y-4">
-          {stats.map((stat, index) => {
+          {stats.filter((s) => s.visible).map((stat, index) => {
             const Icon = stat.icon
             return (
               <Card
@@ -142,7 +148,8 @@ export default async function DashboardPage() {
 
         {/* Columna derecha: Listas */}
         <div className="space-y-6 lg:space-y-8">
-          {/* Avalúos Recientes */}
+          {/* Avalúos Recientes (avaluos.read) */}
+          {puedeVerAvaluos && (
           <div className="space-y-4">
             <h2 className="text-xl sm:text-2xl font-bold">Avalúos Recientes</h2>
             <Card className="border-2 border-border/50">
@@ -186,6 +193,7 @@ export default async function DashboardPage() {
               </CardContent>
             </Card>
           </div>
+          )}
 
           {/* Actividad reciente del sistema (auditoria.read) */}
           {puedeVerActividad && (

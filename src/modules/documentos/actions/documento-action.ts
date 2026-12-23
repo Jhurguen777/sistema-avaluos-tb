@@ -28,11 +28,12 @@ const TIPOS_VALIDOS: TipoDocumento[] = [
 ]
 
 /**
- * Permite modificar archivos de un avalúo: dueño del avalúo, 'avaluos.update'
- * efectivo, o el toggle granular de documentos correspondiente
- * ('documentos.create' para subir / 'documentos.delete' para eliminar).
- * Así los toggles del panel de usuarios tienen EFECTO REAL: revocando
- * 'avaluos.update' + 'documentos.X' se cierra el acceso aunque no sea dueño.
+ * Permite modificar archivos de un avalúo: dueño del avalúo, el toggle
+ * granular de documentos correspondiente ('documentos.create' para subir /
+ * 'documentos.delete' para eliminar), o una AUTORIDAD del módulo
+ * ('avaluos.approve' = ADMIN en la matriz). Antes el último fallback era
+ * 'avaluos.update' (todos los roles): cualquiera subía/eliminaba archivos de
+ * avalúos ajenos.
  */
 function puedeModificarArchivos(
   user: UsuarioSesion | null | undefined,
@@ -42,7 +43,7 @@ function puedeModificarArchivos(
 ): boolean {
   if (createdBy && userId && createdBy === userId) return true
   if (tienePermisoEfectivo(user, `documentos.${accion}`)) return true
-  return tienePermisoEfectivo(user, 'avaluos.update')
+  return tienePermisoEfectivo(user, 'avaluos.approve')
 }
 
 /**
@@ -152,10 +153,10 @@ export async function listarDocumentosAction(avaluoId: string) {
       select: { createdBy: true },
     })
     if (!avaluo) return { success: false as const, error: 'Avalúo no encontrado' }
-    // Listar usa el permiso de lectura de documentos (o dueño / avaluos.update)
+    // Listar usa el permiso de lectura (documentos o avalúos) o ser el dueño
     const puedeVer =
       tienePermisoEfectivo(session.user, 'documentos.read') ||
-      tienePermisoEfectivo(session.user, 'avaluos.update') ||
+      tienePermisoEfectivo(session.user, 'avaluos.read') ||
       (avaluo.createdBy != null && avaluo.createdBy === session.user.id)
     if (!puedeVer) {
       return { success: false as const, error: 'No autorizado para ver los archivos de este avalúo' }
